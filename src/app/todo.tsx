@@ -1,3 +1,13 @@
+/**
+ * =========================================================================
+ * [WEEK 8] : FITUR TO-DO LIST & MANAJEMEN TUGAS KULIAH
+ * =========================================================================
+ * - Manajemen tugas akademik: tambah tugas, tandai selesai, prioritas, hapus.
+ * - Penyimpanan lokal persisten menggunakan AsyncStorage.
+ * - UI responsif dengan filter status dan indikator kemajuan.
+ * =========================================================================
+ */
+
 import { useRouter } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
 import {

@@ -2,6 +2,18 @@ import NetInfo, { NetInfoState } from '@react-native-community/netinfo';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Location from 'expo-location';
 import { useRouter } from 'expo-router';
+/**
+ * =========================================================================
+ * HALAMAN AUTENTIKASI: LOGIN & REGISTRASI
+ * =========================================================================
+ * [WEEK 2] : Form Login & Register akun Mahasiswa UMM dengan validasi input.
+ * [WEEK 6] : Offline Login Blocker (Sprint 05) - Mencegah login saat Wi-Fi mati
+ *            dan memicu dialog notifikasi "Coba Lagi" tanpa koneksi.
+ * [WEEK 9] : Trigger Izin Akses Lokasi (LBS) otomatis tepat setelah login
+ *            berhasil untuk menampilkan koordinat device di tab Profil.
+ * =========================================================================
+ */
+
 import React, { useEffect, useState } from 'react';
 import {
   Alert,
@@ -200,6 +212,11 @@ export default function LoginPage() {
     const updateConnectionState = (state: NetInfoState) => {
       const offline = !state.isConnected || state.isInternetReachable === false;
       setIsOffline(offline);
+      if (offline) {
+        setLoginError('Tidak ada koneksi internet. Periksa koneksi Anda dan coba lagi.');
+      } else {
+        setLoginError((prev) => (prev?.includes('koneksi') ? null : prev));
+      }
     };
 
     NetInfo.fetch().then(updateConnectionState);
@@ -207,6 +224,67 @@ export default function LoginPage() {
     const unsubscribe = NetInfo.addEventListener(updateConnectionState);
     return () => unsubscribe();
   }, []);
+
+  // ── Fungsi Verifikasi & Notifikasi Offline (Sprint 05) ─────────────
+  const checkNetworkOnline = async (): Promise<boolean> => {
+    if (Platform.OS === 'web' && typeof navigator !== 'undefined' && typeof navigator.onLine === 'boolean') {
+      if (!navigator.onLine) {
+        setIsOffline(true);
+        return false;
+      }
+    }
+
+    try {
+      const state = await NetInfo.fetch();
+      const offline = !state.isConnected || state.isInternetReachable === false;
+      setIsOffline(offline);
+      return !offline;
+    } catch {
+      return false;
+    }
+  };
+
+  const promptOfflineAlert = (actionType: 'login' | 'register') => {
+    setIsOffline(true);
+    setLoginError('Tidak ada koneksi internet. Periksa koneksi Anda dan coba lagi.');
+    Alert.alert(
+      'Tidak Ada Koneksi Internet',
+      'Tidak ada koneksi internet. Periksa koneksi Anda dan coba lagi.',
+      [
+        {
+          text: 'Coba Lagi',
+          onPress: async () => {
+            const isOnline = await checkNetworkOnline();
+            if (!isOnline) {
+              // Jika masih tidak ada koneksi / wifi belum nyala, ulangi notifikasi (tetap diblokir)
+              promptOfflineAlert(actionType);
+            } else {
+              setIsOffline(false);
+              setLoginError(null);
+              Alert.alert(
+                'Koneksi Berhasil Terhubung ✓',
+                'Perangkat Anda telah terhubung ke internet. Silakan lanjutkan masuk.',
+                [
+                  {
+                    text: 'Lanjutkan',
+                    onPress: () => {
+                      if (actionType === 'login') {
+                        handleLogin();
+                      } else {
+                        handleRegister();
+                      }
+                    },
+                  },
+                ]
+              );
+            }
+          },
+        },
+        { text: 'Batal', style: 'cancel' },
+      ],
+      { cancelable: true }
+    );
+  };
 
   // ── State Register ──
   const [regNama, setRegNama] = useState('');
@@ -226,6 +304,13 @@ export default function LoginPage() {
   // ─── Logika Login ─────────────────────────────────────────────────
   const handleLogin = async () => {
     setLoginError(null);
+
+    // 1. Verifikasi Jaringan (Sprint 05): Blokir login jika tidak ada koneksi/wifi mati
+    const isOnline = await checkNetworkOnline();
+    if (!isOnline || isOffline) {
+      promptOfflineAlert('login');
+      return;
+    }
 
     if (!loginNim.trim() || !loginPassword.trim()) {
       setLoginError('Nomor Mahasiswa dan kata sandi wajib diisi');
@@ -253,21 +338,9 @@ export default function LoginPage() {
       }
 
       // 3. Week 9 LBS & Alur Autentikasi:
-      // Tepat setelah pengguna berhasil login dan masuk ke dashboard, sistem memicu
-      // Location Permission Prompt secara otomatis untuk membaca GPS dan menampilkan alamat di layar.
-      try {
-        const { status } = await Location.requestForegroundPermissionsAsync();
-        if (status === 'granted') {
-          const loc = await Location.getCurrentPositionAsync({
-            accuracy: Location.Accuracy.Balanced,
-          });
-          if (loc?.coords) {
-            await saveDeviceLocation(loc.coords.latitude, loc.coords.longitude, loc.coords.accuracy);
-          }
-        }
-      } catch (gpsErr) {
-        console.log('GPS device saat login dilewati/tidak aktif:', gpsErr);
-      }
+      // Tepat setelah pengguna berhasil login dan masuk ke dashboard, sistem langsung memicu
+      // dialog pernyataan izin akses lokasi (myBCA style prompt) secara otomatis.
+      await AsyncStorage.setItem('show_location_prompt_after_login', 'true');
     } catch (e) {
       console.error('Gagal menyimpan token / NIM ke AsyncStorage:', e);
     }
@@ -276,7 +349,14 @@ export default function LoginPage() {
   };
 
   // ─── Logika Register ──────────────────────────────────────────────
-  const handleRegister = () => {
+  const handleRegister = async () => {
+    // 1. Verifikasi Jaringan: Blokir pendaftaran jika offline
+    const isOnline = await checkNetworkOnline();
+    if (!isOnline || isOffline) {
+      promptOfflineAlert('register');
+      return;
+    }
+
     const errors: { nim?: string; email?: string; general?: string } = {};
 
     // Validasi field wajib
@@ -386,6 +466,16 @@ export default function LoginPage() {
               </Pressable>
             </View>
 
+            {/* Banner Indikator Offline (Sprint 05) */}
+            {isOffline && (
+              <View style={styles.offlineBanner}>
+                <WarningIcon size={18} color="#B45309" />
+                <Text style={styles.offlineBannerText}>
+                  Tidak ada koneksi internet. Periksa koneksi Anda dan coba lagi.
+                </Text>
+              </View>
+            )}
+
             {/* Form Card */}
             <View style={styles.formCard}>
               {activeTab === 'login' ? (
@@ -444,13 +534,14 @@ export default function LoginPage() {
 
                   {/* Tombol Masuk */}
                   <Pressable
-                    disabled={isOffline}
                     style={({ pressed }) => [
                       styles.submitButton,
                       isOffline && styles.submitButtonDisabled,
-                      pressed && !isOffline && styles.submitButtonPressed,
+                      pressed && styles.submitButtonPressed,
                     ]}
                     onPress={handleLogin}
+                    accessibilityRole="button"
+                    accessibilityLabel="Masuk"
                   >
                     <LoginIcon size={18} color="#FFFFFF" />
                     <Text style={styles.submitButtonText}>Masuk</Text>
@@ -576,13 +667,14 @@ export default function LoginPage() {
 
                   {/* Tombol Daftar */}
                   <Pressable
-                    disabled={isOffline}
                     style={({ pressed }) => [
                       styles.submitButton,
                       isOffline && styles.submitButtonDisabled,
-                      pressed && !isOffline && styles.submitButtonPressed,
+                      pressed && styles.submitButtonPressed,
                     ]}
                     onPress={handleRegister}
+                    accessibilityRole="button"
+                    accessibilityLabel="Daftar Akun Baru"
                   >
                     <UserPlusIcon size={18} color="#FFFFFF" />
                     <Text style={styles.submitButtonText}>Daftar Akun Baru</Text>

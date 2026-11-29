@@ -1,3 +1,18 @@
+/**
+ * =========================================================================
+ * DASHBOARD UTAMA APLIKASI SIMAK
+ * =========================================================================
+ * [WEEK 2] : Tampilan Dashboard, Bottom Navigation Tabs, Beranda, & Search.
+ * [WEEK 4] : Integrasi REST API Catatan Kuliah & Dynamic State Management.
+ * [WEEK 6] : Error Handling & Offline State Banner (Sprint 05).
+ * [WEEK 7] : Akses Hardware & Runtime Permissions (Kamera / Galeri Ubah Foto Profil).
+ * [WEEK 9] : Location-Based Services (LBS):
+ *            - Dialog pernyataan izin akses lokasi pasca-login (myBCA style).
+ *            - Pengambilan koordinat GPS Device nyata & Reverse Geocoding.
+ *            - Kartu lokasi kondisional di Tab Profil setelah izin disetujui.
+ * =========================================================================
+ */
+
 import NetInfo, { NetInfoState } from '@react-native-community/netinfo';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useRouter } from 'expo-router';
@@ -21,7 +36,7 @@ let ImagePicker: typeof import('expo-image-picker') | null = null;
 if (Platform.OS !== 'web') {
   ImagePicker = require('expo-image-picker') as typeof import('expo-image-picker');
 }
-import Svg, { Circle, Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
+import Svg, { Circle, Defs, Line, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
 import { useAuth } from '../context/AuthContext';
 import UnggahScreen from '../components/UnggahScreen';
 import {
@@ -569,16 +584,23 @@ export default function DashboardScreen() {
   } | null>(null);
   const [deviceAddress, setDeviceAddress] = useState<string | null>(null);
   const [deviceDistanceToUmm, setDeviceDistanceToUmm] = useState<number | null>(null);
-  const [isLoadingLocation, setIsLoadingLocation] = useState<boolean>(true);
+  const [isLoadingLocation, setIsLoadingLocation] = useState<boolean>(false);
   const [locationPermissionGranted, setLocationPermissionGranted] = useState<boolean | null>(null);
+  const [isLocationModalVisible, setIsLocationModalVisible] = useState<boolean>(false);
 
+  // =========================================================================
+  // ALUR (FLOW) AUTENTIKASI & LBS (WEEK 9):
+  // Tepat setelah login selesai, sistem otomatis memicu dialog pernyataan
+  // "Izinkan SIMAK untuk mengakses lokasi Anda?" (desain identik myBCA).
+  // Saat pengguna mengklik salah satu tombol izin ("Saat Aplikasi Digunakan" atau
+  // "Hanya Saat Ini"), sistem langsung mengambil koordinat GPS device dan
+  // menampilkan nama alamat/posisi device di tab Profil.
+  // =========================================================================
   useEffect(() => {
     let isMounted = true;
 
-    const triggerLocationPromptAndGetCoords = async () => {
+    const checkLocationStateAndPrompt = async () => {
       try {
-        setIsLoadingLocation(true);
-
         // 1. Muat cache lokasi terakhir jika tersedia
         const cached = await getSavedDeviceLocation();
         if (cached && isMounted) {
@@ -587,62 +609,83 @@ export default function DashboardScreen() {
             longitude: cached.longitude,
             accuracy: cached.accuracy,
           });
-          const dist = calculateHaversineDistance(
-            cached.latitude,
-            cached.longitude,
-            GEOFENCE_INFORMATIKA.latitude,
-            GEOFENCE_INFORMATIKA.longitude
-          );
-          setDeviceDistanceToUmm(dist);
+          setLocationPermissionGranted(true);
+          const addr = await performReverseGeocode(cached.latitude, cached.longitude);
+          if (isMounted) setDeviceAddress(addr);
         }
 
-        // 2. Tepat setelah login dan masuk dashboard, sistem langsung memicu dialog izin akses lokasi (Location Permission Prompt)
-        const { status } = await Location.requestForegroundPermissionsAsync();
-
-        if (status === 'granted') {
-          if (isMounted) setLocationPermissionGranted(true);
-
-          // 3. Jika pengguna mengklik 'Izinkan' (Allow), sistem langsung mengambil titik koordinat GPS secara real-time
-          const position = await Location.getCurrentPositionAsync({
-            accuracy: Location.Accuracy.Balanced,
-          });
-
-          const { latitude, longitude, accuracy } = position.coords;
-          if (isMounted) {
-            setDeviceLocation({ latitude, longitude, accuracy });
-            const dist = calculateHaversineDistance(
-              latitude,
-              longitude,
-              GEOFENCE_INFORMATIKA.latitude,
-              GEOFENCE_INFORMATIKA.longitude
-            );
-            setDeviceDistanceToUmm(dist);
-          }
-
-          // Simpan koordinat terbaru ke penyimpanan lokal
-          await saveDeviceLocation(latitude, longitude, accuracy);
-
-          // 4. Menerjemahkan koordinat menjadi nama lokasi / alamat tempat pengguna berada saat ini dan tampilkan di layar
-          const address = await performReverseGeocode(latitude, longitude);
-          if (isMounted) {
-            setDeviceAddress(address);
-          }
-        } else {
-          if (isMounted) setLocationPermissionGranted(false);
+        // 2. Cek apakah pengguna baru saja login
+        const justLoggedIn = await AsyncStorage.getItem('show_location_prompt_after_login');
+        if (justLoggedIn === 'true' && isMounted) {
+          setIsLocationModalVisible(true);
+          await AsyncStorage.removeItem('show_location_prompt_after_login');
+        } else if (!cached && isMounted) {
+          // Jika belum ada lokasi tersimpan sama sekali, munculkan dialog izin lokasi
+          setIsLocationModalVisible(true);
         }
       } catch (err) {
-        console.warn('Gagal memicu permission prompt atau membaca lokasi:', err);
-      } finally {
-        if (isMounted) setIsLoadingLocation(false);
+        console.warn('Gagal cek status prompt lokasi:', err);
       }
     };
 
-    triggerLocationPromptAndGetCoords();
+    checkLocationStateAndPrompt();
 
     return () => {
       isMounted = false;
     };
   }, []);
+
+  // Handler saat pengguna menekan "Saat Aplikasi Digunakan" atau "Hanya Saat Ini"
+  const handleAllowLocation = async (mode: 'always' | 'once') => {
+    setIsLocationModalVisible(false);
+    setIsLoadingLocation(true);
+
+    try {
+      // 1. Meminta izin akses lokasi foreground ke OS
+      const { status } = await Location.requestForegroundPermissionsAsync();
+
+      if (status === 'granted') {
+        setLocationPermissionGranted(true);
+
+        // 2. Mengambil titik koordinat GPS secara real-time dari device
+        const position = await Location.getCurrentPositionAsync({
+          accuracy: Location.Accuracy.Balanced,
+        });
+
+        const { latitude, longitude, accuracy } = position.coords;
+        setDeviceLocation({ latitude, longitude, accuracy });
+
+        // Simpan koordinat terbaru ke penyimpanan lokal
+        await saveDeviceLocation(latitude, longitude, accuracy);
+
+        // 3. Menerjemahkan koordinat menjadi alamat asli tempat pengguna berada
+        const address = await performReverseGeocode(latitude, longitude);
+        setDeviceAddress(address);
+
+        Alert.alert(
+          'Lokasi Berhasil Diaktifkan 🎉',
+          `SIMAK berhasil mengakses lokasi perangkat Anda:\n\n📍 ${address}\n\nPosisi Anda sekarang tersimpan dan ditampilkan di tab Profil.`,
+          [{ text: 'Oke' }]
+        );
+      } else {
+        setLocationPermissionGranted(false);
+        Alert.alert(
+          'Izin Lokasi Belum Diberikan',
+          'Anda dapat mengaktifkan izin lokasi kapan saja melalui tab Profil untuk melihat posisi koordinat Anda.'
+        );
+      }
+    } catch (err) {
+      console.warn('Gagal membaca lokasi:', err);
+    } finally {
+      setIsLoadingLocation(false);
+    }
+  };
+
+  // Handler saat pengguna menekan "Tolak"
+  const handleDenyLocation = () => {
+    setIsLocationModalVisible(false);
+    setLocationPermissionGranted(false);
+  };
 
   /// Fungsi Logout: hapus token & session, lalu redirect ke login
   const handleLogout = async () => {
@@ -1043,35 +1086,29 @@ export default function DashboardScreen() {
 
         {/* ========================================================================= */}
         {/* ALUR AUTENTIKASI & LBS (WEEK 9) - TAMPILAN KHUSUS TAB PROFIL:             */}
-        {/* Menampilkan titik koordinat GPS dan nama lokasi/alamat device pengguna    */}
+        {/* Kartu lokasi BARU MUNCUL di profil jika pengguna menyetujui / mengizinkan  */}
         {/* ========================================================================= */}
-        <View style={styles.profileLocationCard}>
-          <View style={styles.profileLocationHeader}>
-            <View style={styles.profileLocationIconBox}>
-              <Text style={{ fontSize: 22 }}>📍</Text>
-            </View>
-            <View style={{ flex: 1 }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 2 }}>
-                <Text style={styles.profileLocationTag}>POSISI SAYA SEKARANG (DEVICE GPS)</Text>
-                {isLoadingLocation ? (
-                  <ActivityIndicator size="small" color="#0284C7" />
-                ) : (
-                  <View style={styles.lbsLiveDot} />
-                )}
+        {locationPermissionGranted && deviceLocation ? (
+          <View style={styles.profileLocationCard}>
+            <View style={styles.profileLocationHeader}>
+              <View style={styles.profileLocationIconBox}>
+                <Text style={{ fontSize: 22 }}>📍</Text>
               </View>
-              <Text style={styles.profileLocationAddressText} numberOfLines={2}>
-                {deviceAddress
-                  ? deviceAddress
-                  : isLoadingLocation
-                  ? 'Membaca titik koordinat & alamat GPS...'
-                  : locationPermissionGranted === false
-                  ? 'Izin akses lokasi tidak diizinkan oleh pengguna'
-                  : 'Menunggu pembacaan GPS perangkat...'}
-              </Text>
+              <View style={{ flex: 1 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 2 }}>
+                  <Text style={styles.profileLocationTag}>POSISI SAYA SEKARANG (DEVICE GPS)</Text>
+                  {isLoadingLocation ? (
+                    <ActivityIndicator size="small" color="#0284C7" />
+                  ) : (
+                    <View style={styles.lbsLiveDot} />
+                  )}
+                </View>
+                <Text style={styles.profileLocationAddressText} numberOfLines={2}>
+                  {deviceAddress || 'Membaca titik koordinat & alamat GPS...'}
+                </Text>
+              </View>
             </View>
-          </View>
 
-          {deviceLocation && (
             <View style={styles.profileLocationDetailsRow}>
               <View style={styles.profileLocationDetailBox}>
                 <Text style={styles.profileLocationDetailLabel}>Latitude Device</Text>
@@ -1082,17 +1119,17 @@ export default function DashboardScreen() {
                 <Text style={styles.profileLocationDetailValue}>{deviceLocation.longitude.toFixed(6)}</Text>
               </View>
             </View>
-          )}
 
-          <Pressable
-            style={styles.profileOpenMapButton}
-            onPress={() => router.push('/lokasi')}
-            accessibilityRole="button"
-            accessibilityLabel="Buka Peta Lokasi"
-          >
-            <Text style={styles.profileOpenMapButtonText}>🗺️ Buka Peta Lokasi ↗</Text>
-          </Pressable>
-        </View>
+            <Pressable
+              style={styles.profileOpenMapButton}
+              onPress={() => router.push('/lokasi')}
+              accessibilityRole="button"
+              accessibilityLabel="Buka Peta Lokasi"
+            >
+              <Text style={styles.profileOpenMapButtonText}>🗺️ Buka Peta Lokasi ↗</Text>
+            </Pressable>
+          </View>
+        ) : null}
 
         <Modal
           visible={isProfileMediaPickerVisible}
@@ -1895,6 +1932,86 @@ export default function DashboardScreen() {
         )}
 
         {/* ========================================================================= */}
+        {/* MODAL PERNYATAAN IZIN AKSES LOKASI (SESUAI GAMBAR myBCA STYLE)            */}
+        {/* Muncul otomatis tepat setelah selesai login                               */}
+        {/* ========================================================================= */}
+        <Modal
+          visible={isLocationModalVisible}
+          transparent
+          animationType="fade"
+          onRequestClose={handleDenyLocation}
+        >
+          <View style={styles.locModalOverlay}>
+            <View style={styles.locModalCard}>
+              {/* Ikon Pin Lokasi Atas */}
+              <View style={styles.locModalPinWrap}>
+                <Svg width={22} height={22} viewBox="0 0 24 24" fill="none">
+                  <Path
+                    d="M12 2C8.13 2 5 5.13 5 9C5 14.25 12 22 12 22C12 22 19 14.25 19 9C19 5.13 15.87 2 12 2ZM12 11.5C10.62 11.5 9.5 10.38 9.5 9C9.5 7.62 10.62 6.5 12 6.5C13.38 6.5 14.5 7.62 14.5 9C14.5 10.38 13.38 11.5 12 11.5Z"
+                    fill="#0284C7"
+                  />
+                </Svg>
+              </View>
+
+              {/* Teks Pernyataan Izin */}
+              <Text style={styles.locModalTitle}>
+                Izinkan <Text style={{ color: '#0F2850', fontWeight: '800' }}>SIMAK</Text> untuk{'\n'}mengakses lokasi Anda?
+              </Text>
+
+              {/* Ilustrasi Lingkaran Peta / Radar (Persis Screenshot User) */}
+              <View style={styles.locModalCircleMap}>
+                <Svg width={116} height={116} viewBox="0 0 116 116">
+                  {/* Garis Jalanan Map */}
+                  <Line x1="0" y1="36" x2="116" y2="36" stroke="#E2E8F0" strokeWidth="3" />
+                  <Line x1="0" y1="78" x2="116" y2="116" stroke="#E2E8F0" strokeWidth="2.5" />
+                  <Line x1="28" y1="0" x2="28" y2="116" stroke="#E2E8F0" strokeWidth="2.5" />
+                  <Line x1="82" y1="0" x2="82" y2="116" stroke="#E2E8F0" strokeWidth="3.5" />
+                  <Line x1="12" y1="96" x2="104" y2="20" stroke="#CBD5E1" strokeWidth="3" />
+                  {/* Lingkaran Radius Biru seperti screenshot myBCA */}
+                  <Circle cx="58" cy="58" r="36" fill="rgba(59, 130, 246, 0.28)" stroke="#3B82F6" strokeWidth="1.5" />
+                  {/* Titik Pusat Device */}
+                  <Circle cx="58" cy="58" r="5" fill="#2563EB" />
+                  <Circle cx="58" cy="58" r="8" stroke="#FFFFFF" strokeWidth="1.5" />
+                </Svg>
+              </View>
+
+              {/* Pilihan 1: Saat Aplikasi Digunakan */}
+              <View style={styles.locModalDivider} />
+              <Pressable
+                style={styles.locModalBtn}
+                onPress={() => handleAllowLocation('always')}
+                accessibilityRole="button"
+                accessibilityLabel="Saat Aplikasi Digunakan"
+              >
+                <Text style={styles.locModalBtnTextPrimary}>Saat Aplikasi Digunakan</Text>
+              </Pressable>
+
+              {/* Pilihan 2: Hanya Saat Ini */}
+              <View style={styles.locModalDivider} />
+              <Pressable
+                style={styles.locModalBtn}
+                onPress={() => handleAllowLocation('once')}
+                accessibilityRole="button"
+                accessibilityLabel="Hanya Saat Ini"
+              >
+                <Text style={styles.locModalBtnTextPrimary}>Hanya Saat Ini</Text>
+              </Pressable>
+
+              {/* Pilihan 3: Tolak */}
+              <View style={styles.locModalDivider} />
+              <Pressable
+                style={styles.locModalBtn}
+                onPress={handleDenyLocation}
+                accessibilityRole="button"
+                accessibilityLabel="Tolak"
+              >
+                <Text style={styles.locModalBtnTextSecondary}>Tolak</Text>
+              </Pressable>
+            </View>
+          </View>
+        </Modal>
+
+        {/* ========================================================================= */}
         {/* MODAL UNGGAH MATERI BARU (Sesuai Tombol Tengah Navigasi +) */}
         {/* Menggunakan UnggahScreen dengan integrasi GET Dynamic & POST Multipart API */}
         {/* ========================================================================= */}
@@ -2523,6 +2640,97 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 12,
     fontWeight: '800',
+  },
+  profileEnableLocationBtn: {
+    backgroundColor: '#EFF6FF',
+    borderWidth: 1,
+    borderColor: '#93C5FD',
+    borderRadius: 12,
+    paddingVertical: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 10,
+  },
+  profileEnableLocationBtnText: {
+    color: '#1D4ED8',
+    fontSize: 12.5,
+    fontWeight: '800',
+  },
+
+  /* ========================================================================= */
+  /* MODAL PERNYATAAN IZIN AKSES LOKASI (myBCA STYLE) STYLES                  */
+  /* ========================================================================= */
+  locModalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.55)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 24,
+  },
+  locModalCard: {
+    width: '100%',
+    maxWidth: 320,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 20,
+    paddingTop: 22,
+    alignItems: 'center',
+    overflow: 'hidden',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.2,
+    shadowRadius: 16,
+    elevation: 8,
+  },
+  locModalPinWrap: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: '#EFF6FF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 8,
+  },
+  locModalTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: '#1E293B',
+    textAlign: 'center',
+    lineHeight: 22,
+    paddingHorizontal: 20,
+    marginBottom: 16,
+  },
+  locModalCircleMap: {
+    width: 116,
+    height: 116,
+    borderRadius: 58,
+    overflow: 'hidden',
+    borderWidth: 1.5,
+    borderColor: '#E2E8F0',
+    backgroundColor: '#F8FAFC',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 18,
+  },
+  locModalDivider: {
+    width: '100%',
+    height: 1,
+    backgroundColor: '#F1F5F9',
+  },
+  locModalBtn: {
+    width: '100%',
+    paddingVertical: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  locModalBtnTextPrimary: {
+    fontSize: 14.5,
+    fontWeight: '600',
+    color: '#0284C7',
+  },
+  locModalBtnTextSecondary: {
+    fontSize: 14.5,
+    fontWeight: '600',
+    color: '#64748B',
   },
   mapQuickBtn: {
     width: 36,
