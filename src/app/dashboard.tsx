@@ -55,6 +55,11 @@ import {
   performReverseGeocode,
   saveDeviceLocation,
 } from '../utils/lbsService';
+import {
+  registerForPushNotificationsAsync,
+  sendDownloadSuccessNotification,
+  setupNotificationResponseListener,
+} from '../utils/notificationService';
 
 // ==========================================
 // TIPE DATA & TINGKAT KESULITAN MATERI
@@ -81,6 +86,10 @@ export interface NoteItem {
   color: string;
   purchased?: boolean;
   bookmarked?: boolean;
+  fileUri?: string;
+  fileName?: string;
+  fileType?: string;
+  imageUrl?: string;
 }
 
 // Konfigurasi Tarif Sesuai Tingkat Kesulitan (Paling Murah Rp10.000,00)
@@ -433,6 +442,9 @@ const INITIAL_NOTES: NoteItem[] = [
     color: '#0284C7',
     purchased: false,
     bookmarked: false,
+    imageUrl: 'https://images.unsplash.com/photo-1517842645767-c639042777db?w=800&q=80',
+    fileName: 'Rangkuman_BST_AVL_Graph.pdf',
+    fileType: 'image/jpeg',
   },
   {
     id: 'note-2',
@@ -455,6 +467,9 @@ const INITIAL_NOTES: NoteItem[] = [
     color: '#1E3A5F',
     purchased: false,
     bookmarked: true,
+    imageUrl: 'https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?w=800&q=80',
+    fileName: 'Modul_Praktikum_Mobile_Expo.pdf',
+    fileType: 'image/jpeg',
   },
   {
     id: 'note-3',
@@ -477,6 +492,9 @@ const INITIAL_NOTES: NoteItem[] = [
     color: '#0D9488',
     purchased: false,
     bookmarked: false,
+    imageUrl: 'https://images.unsplash.com/photo-1456513080510-7bf3a84b82f8?w=800&q=80',
+    fileName: 'Subnetting_VLSM_Cisco.pdf',
+    fileType: 'image/jpeg',
   },
   {
     id: 'note-4',
@@ -499,6 +517,9 @@ const INITIAL_NOTES: NoteItem[] = [
     color: '#0284C7',
     purchased: false,
     bookmarked: false,
+    imageUrl: 'https://images.unsplash.com/photo-1434030216411-0b793f4b4173?w=800&q=80',
+    fileName: 'Normalisasi_Database_SQL.pdf',
+    fileType: 'image/jpeg',
   },
   {
     id: 'note-5',
@@ -521,6 +542,9 @@ const INITIAL_NOTES: NoteItem[] = [
     color: '#7C3AED',
     purchased: false,
     bookmarked: false,
+    imageUrl: 'https://images.unsplash.com/photo-1532012197267-da84d127e765?w=800&q=80',
+    fileName: 'Master_CheatSheet_AI_CNN.pdf',
+    fileType: 'image/jpeg',
   },
 ];
 
@@ -568,6 +592,44 @@ export default function DashboardScreen() {
     };
     loadStoredUserData();
   }, []);
+
+  // =========================================================================
+  // PUSH NOTIFICATION & STATUS PERANGKAT (WEEK 10 - SPRINT 09):
+  // Registrasi perangkat di latar belakang dan Deep Linking response listener
+  // =========================================================================
+  useEffect(() => {
+    let isMounted = true;
+
+    // 1. Inisialisasi Push Notification & Registrasi Perangkat (Task 01)
+    const initPushNotifications = async () => {
+      try {
+        await registerForPushNotificationsAsync();
+      } catch (err) {
+        console.warn('Inisialisasi Push Notification:', err);
+      }
+    };
+
+    initPushNotifications();
+
+    // 2. Setup Notification Response Listener untuk Deep Linking (Task 03)
+    const unsubscribeNotif = setupNotificationResponseListener((screen, data) => {
+      if (screen === 'todo') {
+        router.push('/todo');
+      } else if (screen === 'beranda') {
+        setActiveTab('beranda');
+      } else if (screen === 'detail_catatan') {
+        Alert.alert(
+          'Membuka Dokumen (Deep Linking)',
+          `Notifikasi diketuk: Membuka berkas "${data?.documentTitle || 'Catatan Kuliah'}"`
+        );
+      }
+    });
+
+    return () => {
+      isMounted = false;
+      unsubscribeNotif();
+    };
+  }, [router]);
 
   // =========================================================================
   // ALUR (FLOW) AUTENTIKASI & LBS (WEEK 9):
@@ -842,6 +904,9 @@ export default function DashboardScreen() {
   // State Modal Unggah Materi Baru (Tombol Tengah Navigasi)
   const [isUploadModalVisible, setIsUploadModalVisible] = useState<boolean>(false);
 
+  // State Modal Penampil Dokumen / Foto Gambar yang Diunggah atau Diunduh
+  const [viewingDocumentNote, setViewingDocumentNote] = useState<NoteItem | null>(null);
+
 
   // =========================================================================
   // STATE DINAMIS: RIWAYAT UNDUHAN (Download Counter)
@@ -958,9 +1023,11 @@ export default function DashboardScreen() {
   // ==========================================
   const handleInitiateDownload = (note: NoteItem) => {
     if (note.purchased) {
+      // Picu notifikasi push saat proses unduh selesai (Week 10)
+      sendDownloadSuccessNotification(note.title, { id: note.id }).catch(() => {});
       Alert.alert(
-        'Catatan Telah Dibeli',
-        `Materi "${note.title}" sudah Anda beli sebelumnya. Mengunduh ulang berkas PDF ke penyimpanan ponsel Anda...`,
+        'Unduhan Dokumen Selesai! 📄',
+        `Materi "${note.title}" sudah Anda beli sebelumnya. Notifikasi telah dikirim dan berkas siap dibaca.`,
         [
           {
             text: 'Buka PDF Sekarang',
@@ -1025,11 +1092,15 @@ export default function DashboardScreen() {
       });
 
       const boughtTitle = selectedNoteForPurchase.title;
+      const boughtId = purchasedNote.id;
       setSelectedNoteForPurchase(null);
 
+      // Picu notifikasi push saat unduhan dokumen baru selesai (Week 10)
+      sendDownloadSuccessNotification(boughtTitle, { id: boughtId }).catch(() => {});
+
       Alert.alert(
-        'Pembayaran Berhasil! 🎉',
-        `Anda berhasil membeli dan mengunduh "${boughtTitle}" seharga ${formatRupiah(price)}.\n\nBerkas PDF telah tersimpan di memori perangkat dan dapat diakses selamanya di tab Bookmark.`,
+        'Pembayaran & Unduhan Berhasil! 🎉',
+        `Anda berhasil membeli dan mengunduh "${boughtTitle}" seharga ${formatRupiah(price)}.\n\nNotifikasi unduhan selesai telah dikirimkan ke status bar perangkat Anda.`,
         [
           {
             text: 'Lihat di Bookmark',
@@ -1208,7 +1279,13 @@ export default function DashboardScreen() {
         {/* Daftar Catatan */}
         <View style={styles.feedWrapper}>
           {myNotes.map((note) => (
-            <View key={note.id} style={styles.noteItemCard}>
+            <Pressable
+              key={note.id}
+              style={({ pressed }) => [styles.noteItemCard, pressed && { opacity: 0.9 }]}
+              onPress={() => setViewingDocumentNote(note)}
+              accessibilityRole="button"
+              accessibilityLabel={`Buka dan lihat gambar atau dokumen ${note.title}`}
+            >
               <View style={styles.noteCardTopRow}>
                 <View style={styles.badgesGroup}>
                   <View style={styles.codeBadge}>
@@ -1217,6 +1294,9 @@ export default function DashboardScreen() {
                   <View style={styles.verifiedBadge}>
                     <Text style={styles.verifiedBadgeText}>Terbit</Text>
                   </View>
+                </View>
+                <View style={styles.clickToViewBadge}>
+                  <Text style={styles.clickToViewBadgeText}>👁️ Lihat Berkas ↗</Text>
                 </View>
               </View>
               <Text style={styles.noteItemTitle}>{note.title}</Text>
@@ -1233,7 +1313,7 @@ export default function DashboardScreen() {
                 </View>
                 <Text style={styles.timeAgoText}>{note.timeAgo}</Text>
               </View>
-            </View>
+            </Pressable>
           ))}
         </View>
 
@@ -1578,7 +1658,11 @@ export default function DashboardScreen() {
           </View>
         ) : (
           purchasedNotes.map((note) => (
-            <View key={note.id} style={styles.noteItemCard}>
+            <Pressable
+              key={note.id}
+              style={({ pressed }) => [styles.noteItemCard, pressed && { opacity: 0.9 }]}
+              onPress={() => setViewingDocumentNote(note)}
+            >
               <View style={styles.noteCardTopRow}>
                 <View style={styles.codeBadge}>
                   <Text style={styles.codeBadgeText}>{note.courseCode}</Text>
@@ -1586,6 +1670,9 @@ export default function DashboardScreen() {
                 <View style={styles.verifiedBadge}>
                   <VerifiedCheckIcon size={12} color="#059669" />
                   <Text style={[styles.verifiedBadgeText, { color: '#059669' }]}>Telah Dibayar & Tersimpan</Text>
+                </View>
+                <View style={styles.clickToViewBadge}>
+                  <Text style={styles.clickToViewBadgeText}>👁️ Lihat Berkas ↗</Text>
                 </View>
               </View>
 
@@ -1596,13 +1683,13 @@ export default function DashboardScreen() {
                 <Text style={styles.noteAuthorLabel}>{note.course} • {note.pages} Halaman</Text>
                 <Pressable
                   style={[styles.paidDownloadBtn, styles.paidDownloadBtnPurchased]}
-                  onPress={() => Alert.alert('Buka PDF', `Membuka file "${note.title}.pdf" di pembaca dokumen.`)}
+                  onPress={() => setViewingDocumentNote(note)}
                 >
                   <VerifiedCheckIcon size={13} color="#059669" />
-                  <Text style={styles.paidDownloadPurchasedText}>Buka PDF (Offline)</Text>
+                  <Text style={styles.paidDownloadPurchasedText}>Buka Gambar / Dokumen ↗</Text>
                 </Pressable>
               </View>
-            </View>
+            </Pressable>
           ))
         )}
       </View>
@@ -2036,6 +2123,127 @@ export default function DashboardScreen() {
               setActiveTab('profil');
             }}
           />
+        </Modal>
+
+        {/* ========================================================================= */}
+        {/* MODAL PENAMPIL DOKUMEN & FOTO/GAMBAR (Sesuai Permintaan User)             */}
+        {/* Menampilkan gambar/dokumen yang diunggah atau diunduh saat diklik         */}
+        {/* ========================================================================= */}
+        <Modal
+          visible={!!viewingDocumentNote}
+          animationType="slide"
+          presentationStyle="fullScreen"
+          onRequestClose={() => setViewingDocumentNote(null)}
+        >
+          <SafeAreaView style={styles.viewerSafeArea}>
+            {/* Top Bar Penampil */}
+            <View style={styles.viewerTopBar}>
+              <Pressable
+                style={styles.viewerBackBtn}
+                onPress={() => setViewingDocumentNote(null)}
+                accessibilityRole="button"
+                accessibilityLabel="Tutup Penampil Dokumen"
+              >
+                <Text style={styles.viewerBackBtnText}>✕ Tutup</Text>
+              </Pressable>
+              <View style={styles.viewerTitleCol}>
+                <Text style={styles.viewerMainTitle} numberOfLines={1}>
+                  {viewingDocumentNote?.title || 'Penampil Berkas Catatan'}
+                </Text>
+                <Text style={styles.viewerSubTitle}>
+                  {viewingDocumentNote?.course} • {viewingDocumentNote?.semester}
+                </Text>
+              </View>
+            </View>
+
+            <ScrollView contentContainerStyle={styles.viewerScrollContent} showsVerticalScrollIndicator={false}>
+              {/* Card Tampilan Foto / Gambar / Berkas */}
+              <View style={styles.viewerMediaCard}>
+                <View style={styles.viewerTagRow}>
+                  <View style={styles.viewerFilePill}>
+                    <Text style={styles.viewerFilePillText} numberOfLines={1}>
+                      📎 {viewingDocumentNote?.fileName || `${viewingDocumentNote?.title || 'Catatan'}.pdf`}
+                    </Text>
+                  </View>
+                  <View style={styles.viewerVerifiedBadge}>
+                    <Text style={styles.viewerVerifiedText}>✓ Berkas Dibuka</Text>
+                  </View>
+                </View>
+
+                {/* Tampilan Gambar Asli jika berupa Image URI atau Foto Dokumen */}
+                {viewingDocumentNote?.fileUri || viewingDocumentNote?.imageUrl ? (
+                  <View style={styles.viewerImageFrame}>
+                    <Image
+                      source={{ uri: viewingDocumentNote.fileUri || viewingDocumentNote.imageUrl }}
+                      style={styles.viewerMainImage}
+                      resizeMode="contain"
+                    />
+                  </View>
+                ) : (
+                  /* Stylized Document Sheet jika berupa file dokumen */
+                  <View style={styles.viewerDocFrame}>
+                    <View style={styles.viewerDocIconCircle}>
+                      <Text style={{ fontSize: 44 }}>📄</Text>
+                    </View>
+                    <Text style={styles.viewerDocTitle}>{viewingDocumentNote?.title}</Text>
+                    <Text style={styles.viewerDocPages}>{viewingDocumentNote?.pages || 24} Halaman Dokumen Lengkap</Text>
+                    <View style={styles.viewerDocLines}>
+                      <View style={styles.viewerDocLineItem} />
+                      <View style={[styles.viewerDocLineItem, { width: '85%' }]} />
+                      <View style={[styles.viewerDocLineItem, { width: '70%' }]} />
+                      <View style={[styles.viewerDocLineItem, { width: '92%' }]} />
+                    </View>
+                  </View>
+                )}
+
+                <Text style={styles.viewerTapHint}>
+                  🔍 Gambar / berkas yang Anda unggah berhasil dimuat dan siap dibaca.
+                </Text>
+              </View>
+
+              {/* Card Detail Metadata Catatan */}
+              <View style={styles.viewerMetaCard}>
+                <Text style={styles.viewerMetaSectionTitle}>Informasi Catatan</Text>
+                <Text style={styles.viewerMetaDesc}>
+                  {viewingDocumentNote?.description || 'Rangkuman materi perkuliahan lengkap untuk persiapan ujian dan praktikum.'}
+                </Text>
+
+                <View style={styles.viewerMetaGrid}>
+                  <View style={styles.viewerMetaBox}>
+                    <Text style={styles.viewerMetaLabel}>Pengunggah</Text>
+                    <Text style={styles.viewerMetaVal}>
+                      {viewingDocumentNote?.author || 'Saya'}
+                    </Text>
+                  </View>
+                  <View style={styles.viewerMetaBox}>
+                    <Text style={styles.viewerMetaLabel}>Mata Kuliah</Text>
+                    <Text style={styles.viewerMetaVal}>
+                      {viewingDocumentNote?.courseCode || 'IF'}
+                    </Text>
+                  </View>
+                  <View style={styles.viewerMetaBox}>
+                    <Text style={styles.viewerMetaLabel}>Halaman</Text>
+                    <Text style={styles.viewerMetaVal}>
+                      {viewingDocumentNote?.pages || 24} Hal.
+                    </Text>
+                  </View>
+                  <View style={styles.viewerMetaBox}>
+                    <Text style={styles.viewerMetaLabel}>Akses</Text>
+                    <Text style={styles.viewerMetaVal}>
+                      {viewingDocumentNote?.purchased ? 'Milik Anda' : 'Terbit'}
+                    </Text>
+                  </View>
+                </View>
+
+                <Pressable
+                  style={styles.viewerDismissBtn}
+                  onPress={() => setViewingDocumentNote(null)}
+                >
+                  <Text style={styles.viewerDismissBtnText}>Kembali ke Halaman Sebelumnya</Text>
+                </Pressable>
+              </View>
+            </ScrollView>
+          </SafeAreaView>
         </Modal>
       </View>
     </View>
@@ -3747,5 +3955,221 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '700',
     color: '#FFFFFF',
+  },
+
+  /* ========================================================================= */
+  /* MODAL PENAMPIL DOKUMEN & GAMBAR STYLES                                   */
+  /* ========================================================================= */
+  clickToViewBadge: {
+    backgroundColor: '#EFF6FF',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+  },
+  clickToViewBadgeText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#1D4ED8',
+  },
+  viewerSafeArea: {
+    flex: 1,
+    backgroundColor: '#0F172A',
+  },
+  viewerTopBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    backgroundColor: '#1E293B',
+    borderBottomWidth: 1,
+    borderBottomColor: '#334155',
+  },
+  viewerBackBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    backgroundColor: '#334155',
+    borderRadius: 8,
+    marginRight: 12,
+  },
+  viewerBackBtnText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  viewerTitleCol: {
+    flex: 1,
+  },
+  viewerMainTitle: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: '#F8FAFC',
+  },
+  viewerSubTitle: {
+    fontSize: 11,
+    color: '#94A3B8',
+    marginTop: 1,
+  },
+  viewerScrollContent: {
+    padding: 16,
+    paddingBottom: 40,
+  },
+  viewerMediaCard: {
+    backgroundColor: '#1E293B',
+    borderRadius: 20,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: '#334155',
+    marginBottom: 16,
+  },
+  viewerTagRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 14,
+  },
+  viewerFilePill: {
+    backgroundColor: '#0F172A',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+    maxWidth: '65%',
+  },
+  viewerFilePillText: {
+    color: '#93C5FD',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  viewerVerifiedBadge: {
+    backgroundColor: '#064E3B',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+  },
+  viewerVerifiedText: {
+    color: '#34D399',
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  viewerImageFrame: {
+    width: '100%',
+    height: 380,
+    backgroundColor: '#0F172A',
+    borderRadius: 14,
+    overflow: 'hidden',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: '#334155',
+  },
+  viewerMainImage: {
+    width: '100%',
+    height: '100%',
+  },
+  viewerDocFrame: {
+    width: '100%',
+    minHeight: 280,
+    backgroundColor: '#F8FAFC',
+    borderRadius: 14,
+    padding: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  viewerDocIconCircle: {
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    backgroundColor: '#EFF6FF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 12,
+  },
+  viewerDocTitle: {
+    fontSize: 16,
+    fontWeight: '800',
+    color: '#0F172A',
+    textAlign: 'center',
+    marginBottom: 4,
+  },
+  viewerDocPages: {
+    fontSize: 12,
+    color: '#64748B',
+    fontWeight: '600',
+    marginBottom: 16,
+  },
+  viewerDocLines: {
+    width: '100%',
+    gap: 8,
+  },
+  viewerDocLineItem: {
+    height: 8,
+    backgroundColor: '#E2E8F0',
+    borderRadius: 4,
+  },
+  viewerTapHint: {
+    fontSize: 11.5,
+    color: '#94A3B8',
+    textAlign: 'center',
+    marginTop: 12,
+  },
+  viewerMetaCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 20,
+    padding: 18,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.08,
+    shadowRadius: 10,
+    elevation: 3,
+  },
+  viewerMetaSectionTitle: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: '#0F172A',
+    marginBottom: 6,
+  },
+  viewerMetaDesc: {
+    fontSize: 13,
+    color: '#475569',
+    lineHeight: 19,
+    marginBottom: 16,
+  },
+  viewerMetaGrid: {
+    flexDirection: 'row',
+    backgroundColor: '#F8FAFC',
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 18,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  viewerMetaBox: {
+    flex: 1,
+    alignItems: 'center',
+  },
+  viewerMetaLabel: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: '#64748B',
+    marginBottom: 2,
+  },
+  viewerMetaVal: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#0F172A',
+  },
+  viewerDismissBtn: {
+    width: '100%',
+    backgroundColor: '#0B2146',
+    borderRadius: 12,
+    paddingVertical: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  viewerDismissBtnText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '700',
   },
 });

@@ -25,6 +25,7 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import Svg, { Path } from "react-native-svg";
+import { sendTaskNotification } from "../utils/notificationService";
 
 // ==========================================
 // TIPE DATA & KONSTANTA API
@@ -250,6 +251,9 @@ export default function TodoListScreen() {
 
             setTodos((prev) => [newItem, ...prev]);
             setInputText("");
+
+            // Picu Push Notification untuk tugas kuliah baru (Week 10)
+            sendTaskNotification(course, { id: newItem.id }).catch(() => {});
         } catch (error: any) {
             Alert.alert(
                 "Gagal Menambah Tugas",

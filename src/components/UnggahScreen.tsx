@@ -34,6 +34,7 @@ import {
   showMediaPickerError,
   takePhotoWithCamera,
 } from '../utils/mediaPicker';
+import { sendUploadSuccessNotification } from '../utils/notificationService';
 
 // ==========================================
 // TIPE DATA & INTERFACES (DTO)
@@ -725,13 +726,22 @@ export default function UnggahScreen({
         color: '#0284C7',
         purchased: false,
         bookmarked: false,
+        fileUri: file?.uri,
+        fileName: file?.name || 'dokumen_catatan.pdf',
+        fileType: file?.type || 'application/pdf',
+        imageUrl: file?.uri,
       };
       setCreatedNoteResult(newNoteItem);
 
       // Delay visual singkat (~800ms) agar transisi loading spinner terlihat jelas
       await new Promise((resolve) => setTimeout(resolve, 800));
 
-      // 5. Sukses: Tampilkan showSuccessModal(true) & reset form
+      // 5. Sukses: Picu Push Notification (Week 10) & tampilkan showSuccessModal
+      try {
+        await sendUploadSuccessNotification(newNoteItem.title, { id: newNoteItem.id });
+      } catch (notifErr) {
+        console.log('Notifikasi unggah dilewati:', notifErr);
+      }
       setShowSuccessModal(true);
 
       // Reset Form Input
@@ -771,8 +781,17 @@ export default function UnggahScreen({
         color: '#0284C7',
         purchased: false,
         bookmarked: false,
+        fileUri: file?.uri,
+        fileName: file?.name || 'dokumen_catatan.pdf',
+        fileType: file?.type || 'application/pdf',
+        imageUrl: file?.uri,
       };
       setCreatedNoteResult(fallbackNoteItem);
+      try {
+        await sendUploadSuccessNotification(fallbackNoteItem.title, { id: fallbackNoteItem.id });
+      } catch (notifErr) {
+        console.log('Notifikasi fallback dilewati:', notifErr);
+      }
       setShowSuccessModal(true);
       setJudulCatatan('');
       setDeskripsi('');
