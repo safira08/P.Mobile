@@ -18,6 +18,11 @@
  * [WEEK 12 - TASK 02] : Implement Persistence (AsyncStorage):
  *            - Memulihkan profil pengguna, tema (Terang/Gelap), status notifikasi,
  *              dan filter kesulitan catatan default setelah aplikasi dimulai ulang.
+ * [WEEK 12 - TASK 03] : Handle App Lifecycle (React Native AppState):
+ *            - Mendeteksi perpindahan foreground (active), inactive, dan background.
+ *            - Menyinkronkan kembali koneksi NetInfo & izin lokasi saat kembali aktif
+ *              tanpa menghilangkan state tab, pencarian, maupun draft pengguna.
+ *            - Membersihkan listener dengan subscription.remove() saat unmount.
  * =========================================================================
  */
 
@@ -46,6 +51,7 @@ if (Platform.OS !== 'web') {
 }
 import Svg, { Circle, Defs, Line, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
 import { useAuth } from '../context/AuthContext';
+import { useAppLifecycle } from '../hooks/useAppLifecycle';
 import UnggahScreen from '../components/UnggahScreen';
 import {
   pickDocumentFile,
@@ -567,12 +573,14 @@ export default function DashboardScreen() {
   // [WEEK 11 - TASK 01 & WEEK 12 - TASK 02] Global State + AsyncStorage Persistence
   const {
     user,
-    isLoggedIn,
     preferences,
     lastProfileUpdatedAt,
     hydrationStatus,
     hasPersistedData,
     lastPersistedAt,
+    appState,
+    lastForegroundAt,
+    backgroundCount,
     logout,
     updateProfilePhoto,
     updateUserProfile,
@@ -633,6 +641,28 @@ export default function DashboardScreen() {
       `Nama profil diubah menjadi "${trimmedNama}".\n\nPerubahan otomatis sinkron ke Beranda & Pengaturan serta disimpan di AsyncStorage agar tetap pulih saat aplikasi dibuka kembali.`
     );
   };
+
+  // [WEEK 12 - TASK 03] Respons App Lifecycle (AppState) pada Dashboard SIMAK
+  // Saat kembali ke foreground, periksa ulang status koneksi & izin lokasi secara halus
+  // sambil mempertahankan tab aktif, pencarian, dan kondisi UI pengguna.
+  useAppLifecycle({
+    onForeground: () => {
+      NetInfo.fetch()
+        .then((state) => {
+          const offline = !state.isConnected || state.isInternetReachable === false;
+          setIsOffline(offline);
+        })
+        .catch(() => {});
+
+      Location.getForegroundPermissionsAsync()
+        .then(({ status }) => {
+          if (status === 'granted') {
+            setLocationPermissionGranted(true);
+          }
+        })
+        .catch(() => {});
+    },
+  });
 
   useEffect(() => {
     const updateConnectionState = (state: NetInfoState) => {
@@ -1254,17 +1284,19 @@ export default function DashboardScreen() {
             </View>
           </View>
 
-          {/* [TASK 01 + TASK 02] Banner status Global State & AsyncStorage Persistence */}
+          {/* [TASK 01 + TASK 02 + TASK 03] Banner status Global State, Persistence & AppState */}
           <View style={[styles.globalStateSyncBanner, isDarkTheme && styles.darkDividerTop]}>
             <View style={styles.globalStateSyncDot} />
             <Text style={[styles.globalStateSyncText, isDarkTheme && styles.darkTextSecondary]}>
-              {hydrationStatus === 'restored'
-                ? `AsyncStorage Dipulihkan${lastPersistedAt ? ` • Tersimpan ${lastPersistedAt}` : ''}`
-                : hasPersistedData && lastPersistedAt
-                  ? `Tersimpan di AsyncStorage (${lastPersistedAt})`
-                  : lastProfileUpdatedAt
-                    ? `Global State Diperbarui ${lastProfileUpdatedAt}`
-                    : 'Global State & AsyncStorage Aktif • Sinkron lintas halaman'}
+              {backgroundCount > 0 && lastForegroundAt
+                ? `AppState ${appState.toUpperCase()} • Kembali ${lastForegroundAt} (${backgroundCount}x background)`
+                : hydrationStatus === 'restored'
+                  ? `AsyncStorage Dipulihkan${lastPersistedAt ? ` • Tersimpan ${lastPersistedAt}` : ''}`
+                  : hasPersistedData && lastPersistedAt
+                    ? `Tersimpan di AsyncStorage (${lastPersistedAt})`
+                    : lastProfileUpdatedAt
+                      ? `Global State Diperbarui ${lastProfileUpdatedAt}`
+                      : `AppState ${appState.toUpperCase()} • Sinkron lintas halaman`}
             </Text>
           </View>
         </View>
@@ -1475,7 +1507,7 @@ export default function DashboardScreen() {
               Pengaturan (Settings)
             </Text>
             <Text style={[styles.historySub, isDarkTheme && styles.darkTextSecondary]}>
-              {displayName} • Tema {preferences.theme} • Notif {preferences.notificationsEnabled ? 'Aktif' : 'Off'}
+              {displayName} • Tema {preferences.theme} • AppState {appState.toUpperCase()}
             </Text>
           </View>
           <Text style={styles.todoProfileArrow}>›</Text>
@@ -1549,70 +1581,6 @@ export default function DashboardScreen() {
 
     return (
       <View style={styles.tabContentContainer}>
-        {/* ========================================================================= */}
-        {/* [TASK 01 + TASK 02] KARTU SAPAAN GLOBAL STATE & PERSISTENCE DI BERANDA    */}
-        {/* Membaca sumber data tunggal dari AuthContext yang dipulihkan dari         */}
-        {/* AsyncStorage agar konsisten dengan Profil dan Pengaturan (Settings).      */}
-        {/* ========================================================================= */}
-        <View style={[styles.homeUserCard, isDarkTheme && styles.darkSurfaceCard]}>
-          <View style={styles.homeUserTopRow}>
-            <Pressable
-              style={styles.homeUserIdentityRow}
-              onPress={() => setActiveTab('profil')}
-              accessibilityRole="button"
-              accessibilityLabel="Lihat Profil Pengguna"
-            >
-              <StudentVectorAvatar size={46} imageUri={globalAvatarUri} />
-              <View style={styles.homeUserTextCol}>
-                <View style={styles.homeUserGreetingRow}>
-                  <Text
-                    style={[styles.homeUserGreeting, isDarkTheme && styles.darkTextPrimary]}
-                    numberOfLines={1}
-                  >
-                    Halo, {globalDisplayName}!
-                  </Text>
-                  <View style={styles.homeStatusBadge}>
-                    <Text style={styles.homeStatusBadgeText}>
-                      {hydrationStatus === 'restored'
-                        ? 'DIPULIHKAN'
-                        : isLoggedIn
-                          ? 'AKUN AKTIF'
-                          : 'TAMU'}
-                    </Text>
-                  </View>
-                </View>
-                <Text
-                  style={[styles.homeUserMeta, isDarkTheme && styles.darkTextSecondary]}
-                  numberOfLines={1}
-                >
-                  {globalDisplayJurusan} • {globalDisplaySemester}
-                </Text>
-                <Text
-                  style={[styles.homeUserNim, isDarkTheme && styles.darkTextSecondary]}
-                  numberOfLines={1}
-                >
-                  Tema: {preferences.theme} • Notif: {preferences.notificationsEnabled ? 'Aktif' : 'Off'} • Filter: {difficultyFilter}
-                </Text>
-              </View>
-            </Pressable>
-          </View>
-
-          <View style={styles.homeUserQuickActions}>
-            <Pressable
-              style={styles.homeQuickActionBtn}
-              onPress={() => setActiveTab('profil')}
-            >
-              <Text style={styles.homeQuickActionText}>👤 Edit di Profil</Text>
-            </Pressable>
-            <Pressable
-              style={[styles.homeQuickActionBtn, styles.homeQuickActionBtnSecondary]}
-              onPress={() => router.push('/settings')}
-            >
-              <Text style={styles.homeQuickActionTextSecondary}>⚙️ Pengaturan</Text>
-            </Pressable>
-          </View>
-        </View>
-
         {/* Wallet / Saldo Card Mahasiswa SIMAK */}
         <View style={styles.walletCard}>
           <View style={styles.walletLeftCol}>
@@ -1919,26 +1887,6 @@ export default function DashboardScreen() {
 
             {/* Sisi Kanan: Bell Notif & Avatar Stylized Mahasiswa (Bukan foto orang) */}
             <View style={styles.headerRightRow}>
-              {/* PENERAPAN WEEK 9: Tombol Cepat Peta Kampus & LBS */}
-              <Pressable
-                style={styles.mapQuickBtn}
-                onPress={() => router.push('/lokasi')}
-                accessibilityRole="button"
-                accessibilityLabel="Peta Kampus LBS"
-              >
-                <Text style={{ fontSize: 16 }}>🗺️</Text>
-              </Pressable>
-
-              {/* [WEEK 11 - TASK 01] Tombol Cepat ke Halaman Pengaturan (Settings) */}
-              <Pressable
-                style={styles.mapQuickBtn}
-                onPress={() => router.push('/settings')}
-                accessibilityRole="button"
-                accessibilityLabel="Pengaturan Akun"
-              >
-                <Text style={{ fontSize: 16 }}>⚙️</Text>
-              </Pressable>
-
               <Pressable
                 style={styles.bellBtn}
                 onPress={async () => {

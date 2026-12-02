@@ -2,6 +2,7 @@
  * =========================================================================
  * [WEEK 11 - TASK 01] : HALAMAN PENGATURAN (SETTINGS) - GLOBAL STATE SYNC
  * [WEEK 12 - TASK 02] : IMPLEMENT PERSISTENCE (ASYNCSTORAGE)
+ * [WEEK 12 - TASK 03] : HANDLE APP LIFECYCLE (REACT NATIVE APPSTATE)
  * =========================================================================
  * Halaman Settings yang membaca dan memperbarui data pengguna & preferensi
  * dari sumber Global State tunggal (AuthContext / Context API) serta
@@ -78,6 +79,14 @@ export default function SettingsScreen() {
     hydrationStatus,
     hasPersistedData,
     lastPersistedAt,
+    appState,
+    previousAppState,
+    lastBackgroundAt,
+    lastForegroundAt,
+    backgroundCount,
+    lastLifecycleAction,
+    lifecycleEvents,
+    isLifecycleListenerActive,
     updateUserProfile,
     updatePreferences,
     persistStateNow,
@@ -237,7 +246,7 @@ export default function SettingsScreen() {
                 Pengaturan (Settings)
               </Text>
               <Text style={[styles.topBarSub, isDarkPreview && styles.textMutedDark]}>
-                Sprint 10 • Task 01 Global State & Task 02 Persistence
+                Sprint 10 • Global State, Persistence & App Lifecycle
               </Text>
             </View>
           </View>
@@ -518,7 +527,119 @@ export default function SettingsScreen() {
             </View>
 
             {/* =============================================================== */}
-            {/* TOMBOL NAVIGASI CEPAT UNTUK VERIFIKASI DEMO TASK 01 & TASK 02   */}
+            {/* [TASK 03] APP LIFECYCLE MONITOR (REACT NATIVE APPSTATE)         */}
+            {/* =============================================================== */}
+            <View style={[styles.card, isDarkPreview && styles.cardDark]}>
+              <View style={styles.cardBadgeRow}>
+                <View style={styles.lifecycleBadge}>
+                  <Text style={styles.lifecycleBadgeText}>TASK 03 • APP LIFECYCLE (APPSTATE)</Text>
+                </View>
+                <View
+                  style={[
+                    styles.statusPill,
+                    appState === 'inactive' && styles.statusPillWarn,
+                    appState === 'background' && styles.statusPillNeutral,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.statusPillText,
+                      appState === 'inactive' && styles.statusPillTextWarn,
+                      appState === 'background' && styles.statusPillTextNeutral,
+                    ]}
+                  >
+                    {appState.toUpperCase()}
+                  </Text>
+                </View>
+              </View>
+
+              <Text style={[styles.sectionTitle, isDarkPreview && styles.textLight]}>
+                Status Foreground & Background SIMAK
+              </Text>
+              <Text style={[styles.sectionSub, isDarkPreview && styles.textMutedDark]}>
+                SIMAK mendeteksi transisi AppState untuk menyimpan state & draft unggah saat ke background, menjeda sensor, lalu memulihkan konsistensi UI saat kembali aktif.
+              </Text>
+
+              <View style={styles.lifecycleMetricsRow}>
+                <View style={[styles.lifecycleMetricBox, isDarkPreview && styles.lifecycleMetricBoxDark]}>
+                  <Text style={[styles.lifecycleMetricLabel, isDarkPreview && styles.textMutedDark]}>
+                    Status Aktif
+                  </Text>
+                  <Text style={[styles.lifecycleMetricValue, isDarkPreview && styles.textLight]}>
+                    {appState.toUpperCase()}
+                  </Text>
+                  <Text style={[styles.lifecycleMetricSub, isDarkPreview && styles.textMutedDark]}>
+                    Prev: {previousAppState}
+                  </Text>
+                </View>
+
+                <View style={[styles.lifecycleMetricBox, isDarkPreview && styles.lifecycleMetricBoxDark]}>
+                  <Text style={[styles.lifecycleMetricLabel, isDarkPreview && styles.textMutedDark]}>
+                    Background
+                  </Text>
+                  <Text style={[styles.lifecycleMetricValue, isDarkPreview && styles.textLight]}>
+                    {backgroundCount}x
+                  </Text>
+                  <Text style={[styles.lifecycleMetricSub, isDarkPreview && styles.textMutedDark]}>
+                    {lastBackgroundAt ?? 'Belum ada'}
+                  </Text>
+                </View>
+
+                <View style={[styles.lifecycleMetricBox, isDarkPreview && styles.lifecycleMetricBoxDark]}>
+                  <Text style={[styles.lifecycleMetricLabel, isDarkPreview && styles.textMutedDark]}>
+                    Foreground
+                  </Text>
+                  <Text style={[styles.lifecycleMetricValue, isDarkPreview && styles.textLight]}>
+                    {lastForegroundAt ?? '-'}
+                  </Text>
+                  <Text style={[styles.lifecycleMetricSub, isDarkPreview && styles.textMutedDark]}>
+                    Kembali aktif
+                  </Text>
+                </View>
+              </View>
+
+              <View style={[styles.persistencePanel, isDarkPreview && styles.persistencePanelDark]}>
+                <Text style={[styles.persistencePanelTitle, isDarkPreview && styles.textLight]}>
+                  Listener & Cleanup AppState
+                </Text>
+                <Text style={[styles.persistencePanelMeta, isDarkPreview && styles.textMutedDark]}>
+                  Listener: {isLifecycleListenerActive ? 'Aktif (AppState.addEventListener)' : 'Nonaktif'} • Cleanup: subscription.remove()
+                </Text>
+                <Text style={[styles.persistencePanelHint, isDarkPreview && styles.textMutedDark]}>
+                  Aksi terakhir: {lastLifecycleAction}
+                </Text>
+
+                {lifecycleEvents.length > 0 ? (
+                  <View style={styles.lifecycleLogList}>
+                    {lifecycleEvents.slice(0, 4).map((entry) => (
+                      <View
+                        key={entry.id}
+                        style={[styles.lifecycleLogItem, isDarkPreview && styles.lifecycleLogItemDark]}
+                      >
+                        <View style={styles.lifecycleLogTop}>
+                          <Text style={styles.lifecycleLogTransition}>
+                            {entry.from} → {entry.to}
+                          </Text>
+                          <Text style={[styles.lifecycleLogTime, isDarkPreview && styles.textMutedDark]}>
+                            {entry.timestamp}
+                          </Text>
+                        </View>
+                        <Text style={[styles.lifecycleLogAction, isDarkPreview && styles.textMutedDark]}>
+                          {entry.action}
+                        </Text>
+                      </View>
+                    ))}
+                  </View>
+                ) : (
+                  <Text style={[styles.persistencePanelHint, isDarkPreview && styles.textMutedDark]}>
+                    Uji Task 03: Pindah ke aplikasi lain (mis. WhatsApp) atau minimize SIMAK lalu kembali ke aplikasi untuk melihat transisi tercatat otomatis.
+                  </Text>
+                )}
+              </View>
+            </View>
+
+            {/* =============================================================== */}
+            {/* TOMBOL NAVIGASI CEPAT UNTUK VERIFIKASI DEMO TASK 01 - TASK 03   */}
             {/* =============================================================== */}
             <View style={[styles.card, isDarkPreview && styles.cardDark]}>
               <Text style={[styles.sectionTitle, isDarkPreview && styles.textLight]}>
@@ -685,6 +806,92 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     color: '#92400E',
     letterSpacing: 0.4,
+  },
+  lifecycleBadge: {
+    backgroundColor: '#EDE9FE',
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 99,
+  },
+  lifecycleBadgeText: {
+    fontSize: 9.5,
+    fontWeight: '800',
+    color: '#6D28D9',
+    letterSpacing: 0.4,
+  },
+  statusPillWarn: {
+    backgroundColor: '#FEF3C7',
+  },
+  statusPillTextWarn: {
+    color: '#B45309',
+  },
+  lifecycleMetricsRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  lifecycleMetricBox: {
+    flex: 1,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 12,
+    padding: 10,
+  },
+  lifecycleMetricBoxDark: {
+    backgroundColor: '#0F172A',
+    borderColor: '#334155',
+  },
+  lifecycleMetricLabel: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: '#64748B',
+  },
+  lifecycleMetricValue: {
+    fontSize: 13.5,
+    fontWeight: '800',
+    color: '#0F2850',
+    marginTop: 3,
+  },
+  lifecycleMetricSub: {
+    fontSize: 10,
+    color: '#64748B',
+    marginTop: 2,
+  },
+  lifecycleLogList: {
+    gap: 6,
+    marginTop: 4,
+  },
+  lifecycleLogItem: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 10,
+    padding: 9,
+  },
+  lifecycleLogItemDark: {
+    backgroundColor: '#1E293B',
+    borderColor: '#334155',
+  },
+  lifecycleLogTop: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 2,
+  },
+  lifecycleLogTransition: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#0284C7',
+  },
+  lifecycleLogTime: {
+    fontSize: 10.5,
+    fontWeight: '600',
+    color: '#64748B',
+  },
+  lifecycleLogAction: {
+    fontSize: 11,
+    color: '#475569',
+    lineHeight: 16,
   },
   statusPill: {
     backgroundColor: '#DCFCE7',

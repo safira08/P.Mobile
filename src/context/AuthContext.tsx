@@ -2,12 +2,14 @@
  * =========================================================================
  * [WEEK 11 - TASK 01] : IMPLEMENT GLOBAL STATE (CONTEXT API)
  * [WEEK 12 - TASK 02] : IMPLEMENT STATE PERSISTENCE (ASYNCSTORAGE)
+ * [WEEK 12 - TASK 03] : HANDLE APP LIFECYCLE (REACT NATIVE APPSTATE)
  * =========================================================================
- * Sumber state tunggal (Single Source of Truth) untuk data pengguna dan
- * preferensi aplikasi yang dibagikan lintas halaman:
+ * Sumber state tunggal (Single Source of Truth) untuk data pengguna,
+ * preferensi aplikasi, dan respons lifecycle lintas halaman:
  * - Home / Beranda (src/app/dashboard.tsx)
  * - Profile / Profil (src/app/dashboard.tsx)
  * - Settings / Pengaturan (src/app/settings.tsx)
+ * - Unggah Catatan (src/components/UnggahScreen.tsx)
  *
  * Alur Task 02 (State Persistence — AsyncStorage):
  * 1. Hydration saat aplikasi dimulai (useEffect di AuthProvider) memuat data
@@ -16,6 +18,14 @@
  *    Terang/Gelap, status notifikasi, dan filter kesulitan catatan default).
  * 3. Setiap pembaruan profil / preferensi otomatis disimpan ke AsyncStorage,
  *    serta tersedia aksi Simpan Manual, Muat Ulang (Rehydrate), dan Hapus Simpanan.
+ *
+ * Alur Task 03 (App Lifecycle — AppState):
+ * 1. Subscribe listener AppState.addEventListener('change', ...) di AuthProvider.
+ * 2. Saat aplikasi berpindah ke background / inactive, otomatis amankan
+ *    Global State & preferensi ke AsyncStorage sebelum proses dijeda OS.
+ * 3. Saat aplikasi kembali ke active (foreground), verifikasi & sinkronkan
+ *    ulang konsistensi state agar UI tetap berada pada kondisi yang benar.
+ * 4. Cleanup wajib memanggil subscription.remove() saat provider unmount.
  * =========================================================================
  */
 
@@ -28,9 +38,11 @@ import React, {
   useRef,
   useState,
 } from 'react';
+import { AppState, AppStateStatus } from 'react-native';
 import {
   clearAllPersistedState,
   clearSessionOnLogout,
+  formatPersistenceTimestamp,
   HydratedAppState,
   hydratePersistedState,
   PersistedDifficultyFilter,
@@ -75,6 +87,15 @@ export const DEFAULT_USER_PREFERENCES: UserPreferences = {
 
 export type HydrationStatus = 'loading' | 'restored' | 'default';
 
+// [WEEK 12 - TASK 03] Catatan log transisi AppState untuk verifikasi lifecycle SIMAK
+export interface LifecycleLogEntry {
+  id: string;
+  from: AppStateStatus;
+  to: AppStateStatus;
+  timestamp: string;
+  action: string;
+}
+
 // Data yang disimpan di "database" in-memory (per sesi)
 interface StoredAccount {
   nim: string;
@@ -108,6 +129,15 @@ interface AuthContextType {
   hasPersistedData: boolean;
   hasActiveSession: boolean;
   lastPersistedAt: string | null;
+  // [WEEK 12 - TASK 03] Status & metrik App Lifecycle (React Native AppState)
+  appState: AppStateStatus;
+  previousAppState: AppStateStatus;
+  lastBackgroundAt: string | null;
+  lastForegroundAt: string | null;
+  backgroundCount: number;
+  lastLifecycleAction: string;
+  lifecycleEvents: LifecycleLogEntry[];
+  isLifecycleListenerActive: boolean;
   login: (nim: string, password: string) => LoginResult;
   logout: () => void;
   updateProfilePhoto: (uri: string) => void;
@@ -227,6 +257,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [hasActiveSession, setHasActiveSession] = useState<boolean>(false);
   const [lastPersistedAt, setLastPersistedAt] = useState<string | null>(null);
 
+  // [WEEK 12 - TASK 03] Status & Log App Lifecycle (React Native AppState)
+  const initialAppState: AppStateStatus = AppState.currentState ?? 'active';
+  const [appState, setAppState] = useState<AppStateStatus>(initialAppState);
+  const [previousAppState, setPreviousAppState] = useState<AppStateStatus>(initialAppState);
+  const [lastBackgroundAt, setLastBackgroundAt] = useState<string | null>(null);
+  const [lastForegroundAt, setLastForegroundAt] = useState<string | null>(null);
+  const [backgroundCount, setBackgroundCount] = useState<number>(0);
+  const [lastLifecycleAction, setLastLifecycleAction] = useState<string>(
+    'Listener AppState aktif • Aplikasi berada di foreground'
+  );
+  const [lifecycleEvents, setLifecycleEvents] = useState<LifecycleLogEntry[]>([]);
+  const isLifecycleListenerActive = true;
+  const appStateRef = useRef<AppStateStatus>(initialAppState);
+
   // Ref selalu menyimpan snapshot terbaru untuk persistStateNow tanpa stale closure
   const latestUserRef = useRef<UserData | null>(user);
   const latestPreferencesRef = useRef<UserPreferences>(preferences);
@@ -334,6 +378,140 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       cancelled = true;
     };
   }, [applyHydratedState]);
+
+  // ── [WEEK 12 - TASK 03] APP LIFECYCLE LISTENER (APPSTATE + CLEANUP) ──
+  useEffect(() => {
+    let isMounted = true;
+
+    const recordLifecycleEvent = (
+      from: AppStateStatus,
+      to: AppStateStatus,
+      timestamp: string,
+      action: string
+    ) => {
+      if (!isMounted) return;
+      setLastLifecycleAction(action);
+      setLifecycleEvents((prev) => [
+        {
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          from,
+          to,
+          timestamp,
+          action,
+        },
+        ...prev.slice(0, 7),
+      ]);
+    };
+
+    const subscription = AppState.addEventListener('change', (nextState: AppStateStatus) => {
+      const prevState = appStateRef.current;
+      if (prevState === nextState) {
+        return;
+      }
+
+      const timestamp = formatPersistenceTimestamp();
+      appStateRef.current = nextState;
+      setPreviousAppState(prevState);
+      setAppState(nextState);
+
+      if (nextState === 'background') {
+        setLastBackgroundAt(timestamp);
+        setBackgroundCount((count) => count + 1);
+
+        // Otomatis amankan Global State & preferensi ke AsyncStorage saat aplikasi ke background
+        saveAllPersistedState(
+          latestUserRef.current,
+          latestPreferencesRef.current,
+          latestProfileUpdatedAtRef.current
+        )
+          .then((savedAt) => {
+            if (!isMounted) return;
+            setLastPersistedAt(savedAt);
+            setHasPersistedData(true);
+            recordLifecycleEvent(
+              prevState,
+              nextState,
+              timestamp,
+              'Masuk background • State profil & preferensi otomatis diamankan ke AsyncStorage'
+            );
+          })
+          .catch((err) => {
+            console.warn('[AppLifecycle] Gagal auto-save state saat background:', err);
+            recordLifecycleEvent(
+              prevState,
+              nextState,
+              timestamp,
+              'Masuk background • Proses foreground dijeda'
+            );
+          });
+      } else if (nextState === 'inactive') {
+        // Saat transisi / interupsi sistem (mis. panel notifikasi atau app switcher), simpan snapshot aman
+        saveAllPersistedState(
+          latestUserRef.current,
+          latestPreferencesRef.current,
+          latestProfileUpdatedAtRef.current
+        )
+          .then((savedAt) => {
+            if (!isMounted) return;
+            setLastPersistedAt(savedAt);
+            setHasPersistedData(true);
+          })
+          .catch(() => {});
+
+        recordLifecycleEvent(
+          prevState,
+          nextState,
+          timestamp,
+          'Transisi inactive • Interupsi sementara ditangani dengan aman'
+        );
+      } else if (
+        nextState === 'active' &&
+        (prevState === 'background' || prevState === 'inactive')
+      ) {
+        setLastForegroundAt(timestamp);
+
+        // Saat kembali ke foreground, pastikan Global State konsisten dengan AsyncStorage
+        hydratePersistedState()
+          .then((hydrated) => {
+            if (!isMounted) return;
+            if (hydrated.preferences) {
+              setPreferences(hydrated.preferences);
+              latestPreferencesRef.current = hydrated.preferences;
+            }
+            if (hydrated.profile && latestUserRef.current !== null) {
+              setUser(hydrated.profile);
+              latestUserRef.current = hydrated.profile;
+              syncProfileToAccountsDb(hydrated.profile);
+            }
+            if (hydrated.lastPersistedAt) {
+              setLastPersistedAt(hydrated.lastPersistedAt);
+            }
+            setHasPersistedData(hydrated.hasPersistedData);
+            recordLifecycleEvent(
+              prevState,
+              nextState,
+              timestamp,
+              'Kembali ke foreground (active) • State & UI diverifikasi konsisten'
+            );
+          })
+          .catch((err) => {
+            console.warn('[AppLifecycle] Gagal memverifikasi state saat kembali ke active:', err);
+            recordLifecycleEvent(
+              prevState,
+              nextState,
+              timestamp,
+              'Kembali ke foreground (active) • Melanjutkan sesi aktif'
+            );
+          });
+      }
+    });
+
+    // Cleanup wajib: lepaskan listener AppState ketika AuthProvider unmount
+    return () => {
+      isMounted = false;
+      subscription.remove();
+    };
+  }, [syncProfileToAccountsDb]);
 
   // ── Register ──────────────────────────────────────────────────────
   const register = ({
@@ -554,6 +732,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         hasPersistedData,
         hasActiveSession,
         lastPersistedAt,
+        appState,
+        previousAppState,
+        lastBackgroundAt,
+        lastForegroundAt,
+        backgroundCount,
+        lastLifecycleAction,
+        lifecycleEvents,
+        isLifecycleListenerActive,
         login,
         logout,
         updateProfilePhoto,

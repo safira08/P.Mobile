@@ -27,6 +27,12 @@ const Accelerometer =
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import DocumentUploadPicker from './DocumentUploadPicker';
 import { useAuth } from '../context/AuthContext';
+import { useAppLifecycle } from '../hooks/useAppLifecycle';
+import {
+  clearUploadDraft,
+  loadUploadDraft,
+  saveUploadDraft,
+} from '../utils/statePersistence';
 import {
   pickDocumentFile,
   pickImageFromGallery,
@@ -260,11 +266,75 @@ export default function UnggahScreen({
   const [shakeCount, setShakeCount] = useState(0);
   const lastShakeRef = useRef(0);
 
+  // [WEEK 12 - TASK 03] State Draft Otomatis & Status Lifecycle
+  const [draftNotice, setDraftNotice] = useState<string | null>(null);
+  const hasRestoredDraftRef = useRef<boolean>(false);
+
   // State Status Unggah & Feedback Modal
   const [isUploading, setIsUploading] = useState<boolean>(false);
   const [showSuccessModal, setShowSuccessModal] = useState<boolean>(false);
   const [showMkPickerModal, setShowMkPickerModal] = useState<boolean>(false);
   const [createdNoteResult, setCreatedNoteResult] = useState<any>(null);
+
+  // [WEEK 12 - TASK 03] Tangani App Lifecycle (AppState):
+  // - Simpan draft form unggah ke AsyncStorage saat pindah ke background/inactive
+  // - Jeda sensor Accelerometer saat tidak berada di foreground (active)
+  const persistDraftIfNeeded = (showBanner: boolean) => {
+    const hasDraftContent =
+      judulCatatan.trim().length > 0 || deskripsi.trim().length > 0;
+    if (!hasDraftContent || isUploading || showSuccessModal) {
+      return;
+    }
+
+    saveUploadDraft({
+      judulCatatan,
+      mataKuliah,
+      semester,
+      tingkatKesulitan,
+      deskripsi,
+    })
+      .then((savedAt) => {
+        if (showBanner) {
+          setDraftNotice(
+            `Draft catatan otomatis disimpan saat pindah ke background (${savedAt}).`
+          );
+        }
+      })
+      .catch(() => {});
+  };
+
+  const { appState, isActive: isAppActive } = useAppLifecycle({
+    onBackground: () => persistDraftIfNeeded(true),
+    onInactive: () => persistDraftIfNeeded(false),
+  });
+
+  // Pulihkan draft catatan dari AsyncStorage saat form Unggah dibuka kembali
+  useEffect(() => {
+    let cancelled = false;
+    loadUploadDraft()
+      .then((draft) => {
+        if (cancelled || !draft) return;
+        hasRestoredDraftRef.current = true;
+        setJudulCatatan(draft.judulCatatan);
+        if (draft.mataKuliah) setMataKuliah(draft.mataKuliah);
+        if (draft.semester) setSemester(draft.semester);
+        if (
+          draft.tingkatKesulitan === 'Tingkat Dasar' ||
+          draft.tingkatKesulitan === 'Tingkat Menengah' ||
+          draft.tingkatKesulitan === 'Tingkat Sulit' ||
+          draft.tingkatKesulitan === 'Tingkat Eksklusif'
+        ) {
+          setTingkatKesulitan(draft.tingkatKesulitan);
+        }
+        setDeskripsi(draft.deskripsi);
+        setDraftNotice(`Draft catatan dipulihkan dari AsyncStorage (tersimpan ${draft.savedAt}).`);
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // =========================================================================
   // 1. GET API DATA AWAL MENGGUNAKAN MOCK API PUBLIK (JSONPlaceholder)
@@ -308,14 +378,14 @@ export default function UnggahScreen({
         setListMataKuliah(parsedListMK);
         setListSemester(parsedListSem);
 
-        if (parsedListMK.length > 0) {
+        if (!hasRestoredDraftRef.current && parsedListMK.length > 0) {
           setMataKuliah(
             initialCourse && parsedListMK.includes(initialCourse)
               ? initialCourse
               : parsedListMK[0]
           );
         }
-        if (parsedListSem.length > 0) {
+        if (!hasRestoredDraftRef.current && parsedListSem.length > 0) {
           setSemester((prev) => prev || parsedListSem[4] || parsedListSem[0]);
         }
       } catch (error: any) {
@@ -324,12 +394,14 @@ export default function UnggahScreen({
         if (isCancelled) return;
         setListMataKuliah(FALLBACK_MATA_KULIAH);
         setListSemester(FALLBACK_SEMESTER);
-        setMataKuliah(
-          initialCourse && FALLBACK_MATA_KULIAH.includes(initialCourse)
-            ? initialCourse
-            : FALLBACK_MATA_KULIAH[0]
-        );
-        setSemester((prev) => prev || FALLBACK_SEMESTER[4]);
+        if (!hasRestoredDraftRef.current) {
+          setMataKuliah(
+            initialCourse && FALLBACK_MATA_KULIAH.includes(initialCourse)
+              ? initialCourse
+              : FALLBACK_MATA_KULIAH[0]
+          );
+          setSemester((prev) => prev || FALLBACK_SEMESTER[4]);
+        }
       } finally {
         if (!isCancelled) {
           setIsLoadingInitialData(false);
@@ -344,8 +416,10 @@ export default function UnggahScreen({
     };
   }, [initialCourse]);
 
+  // [WEEK 12 - TASK 03] Sensor Accelerometer hanya aktif saat aplikasi berada di foreground (active).
+  // Saat appState berpindah ke background/inactive, cleanup subscription.remove() langsung menghentikan sensor.
   useEffect(() => {
-    if (Platform.OS === 'web' || !Accelerometer) {
+    if (Platform.OS === 'web' || !Accelerometer || !isAppActive) {
       return;
     }
 
@@ -372,7 +446,7 @@ export default function UnggahScreen({
     return () => {
       subscription.remove();
     };
-  }, []);
+  }, [isAppActive]);
 
   const updateSelectedFile = (nextFile: UploadFilePayload) => {
     setFile(nextFile);
@@ -743,6 +817,9 @@ export default function UnggahScreen({
         console.log('Notifikasi unggah dilewati:', notifErr);
       }
       setShowSuccessModal(true);
+      setDraftNotice(null);
+      hasRestoredDraftRef.current = false;
+      void clearUploadDraft();
 
       // Reset Form Input
       setJudulCatatan('');
@@ -793,6 +870,9 @@ export default function UnggahScreen({
         console.log('Notifikasi fallback dilewati:', notifErr);
       }
       setShowSuccessModal(true);
+      setDraftNotice(null);
+      hasRestoredDraftRef.current = false;
+      void clearUploadDraft();
       setJudulCatatan('');
       setDeskripsi('');
       setTingkatKesulitan('Tingkat Dasar');
@@ -851,6 +931,30 @@ export default function UnggahScreen({
             </Text>
           </View>
         </View>
+
+        {/* [WEEK 12 - TASK 03] Indikator Lifecycle & Auto-Draft Banner */}
+        {draftNotice && (
+          <View style={styles.lifecycleDraftCard}>
+            <View style={styles.lifecycleDraftTextCol}>
+              <Text style={styles.lifecycleDraftTitle}>
+                🛡️ Perlindungan Draft Aktif ({appState.toUpperCase()})
+              </Text>
+              <Text style={styles.lifecycleDraftDesc}>{draftNotice}</Text>
+            </View>
+            <Pressable
+              style={styles.lifecycleClearDraftBtn}
+              onPress={() => {
+                setJudulCatatan('');
+                setDeskripsi('');
+                setDraftNotice(null);
+                hasRestoredDraftRef.current = false;
+                void clearUploadDraft();
+              }}
+            >
+              <Text style={styles.lifecycleClearDraftText}>Hapus Draft</Text>
+            </Pressable>
+          </View>
+        )}
 
         {/* Loading Indicator Data Awal */}
         {isLoadingInitialData && (
@@ -1247,6 +1351,45 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '600',
     color: '#0F2850',
+  },
+  lifecycleDraftCard: {
+    backgroundColor: '#EFF6FF',
+    borderRadius: 14,
+    padding: 12,
+    marginBottom: 12,
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  lifecycleDraftTextCol: {
+    flex: 1,
+  },
+  lifecycleDraftTitle: {
+    fontSize: 11.5,
+    fontWeight: '800',
+    color: '#0F2850',
+    marginBottom: 2,
+  },
+  lifecycleDraftDesc: {
+    fontSize: 11,
+    color: '#1E40AF',
+    lineHeight: 16,
+  },
+  lifecycleClearDraftBtn: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: 9,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  lifecycleClearDraftText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#DC2626',
   },
   formContainer: {
     backgroundColor: '#FFFFFF',

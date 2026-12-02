@@ -55,6 +55,15 @@ interface PersistedMetaRecord {
   schemaVersion: number;
 }
 
+export interface PersistedUploadDraft {
+  judulCatatan: string;
+  mataKuliah: string;
+  semester: string;
+  tingkatKesulitan: string;
+  deskripsi: string;
+  savedAt: string;
+}
+
 export interface HydratedAppState {
   profile: PersistedUserProfile | null;
   preferences: PersistedUserPreferences | null;
@@ -69,6 +78,8 @@ export const STORAGE_KEYS = {
   USER_PROFILE: '@simak:persisted_user_profile',
   USER_PREFERENCES: '@simak:persisted_preferences',
   PERSISTENCE_META: '@simak:persisted_meta',
+  // [WEEK 12 - TASK 03] Draft unggah catatan yang otomatis disimpan saat aplikasi ke background
+  UPLOAD_DRAFT: '@simak:upload_draft',
   // Kunci sesi/legacy yang sudah digunakan di modul login & dashboard sebelumnya
   LEGACY_TOKEN: 'user_token',
   LEGACY_NIM: 'user_nim',
@@ -336,5 +347,54 @@ export async function clearSessionOnLogout(): Promise<void> {
     STORAGE_KEYS.LEGACY_NAMA,
     STORAGE_KEYS.LEGACY_AVATAR,
   ]);
+}
+
+/**
+ * [WEEK 12 - TASK 03] Menyimpan draft unggah catatan ke AsyncStorage
+ * saat aplikasi berpindah ke background / inactive.
+ */
+export async function saveUploadDraft(
+  draft: Omit<PersistedUploadDraft, 'savedAt'>
+): Promise<string> {
+  const savedAt = formatPersistenceTimestamp();
+  const payload: PersistedUploadDraft = {
+    ...draft,
+    savedAt,
+  };
+  await AsyncStorage.setItem(STORAGE_KEYS.UPLOAD_DRAFT, JSON.stringify(payload));
+  return savedAt;
+}
+
+/**
+ * [WEEK 12 - TASK 03] Memuat draft unggah catatan yang tersimpan di AsyncStorage.
+ */
+export async function loadUploadDraft(): Promise<PersistedUploadDraft | null> {
+  const raw = await AsyncStorage.getItem(STORAGE_KEYS.UPLOAD_DRAFT);
+  const parsed = safeJsonParse<PersistedUploadDraft>(raw);
+  if (!parsed || typeof parsed !== 'object') {
+    return null;
+  }
+  const hasContent =
+    (typeof parsed.judulCatatan === 'string' && parsed.judulCatatan.trim().length > 0) ||
+    (typeof parsed.deskripsi === 'string' && parsed.deskripsi.trim().length > 0);
+  if (!hasContent) {
+    return null;
+  }
+  return {
+    judulCatatan: typeof parsed.judulCatatan === 'string' ? parsed.judulCatatan : '',
+    mataKuliah: typeof parsed.mataKuliah === 'string' ? parsed.mataKuliah : '',
+    semester: typeof parsed.semester === 'string' ? parsed.semester : '',
+    tingkatKesulitan:
+      typeof parsed.tingkatKesulitan === 'string' ? parsed.tingkatKesulitan : 'Tingkat Dasar',
+    deskripsi: typeof parsed.deskripsi === 'string' ? parsed.deskripsi : '',
+    savedAt: typeof parsed.savedAt === 'string' ? parsed.savedAt : formatPersistenceTimestamp(),
+  };
+}
+
+/**
+ * [WEEK 12 - TASK 03] Menghapus draft unggah catatan setelah dipublikasikan atau dibersihkan.
+ */
+export async function clearUploadDraft(): Promise<void> {
+  await AsyncStorage.removeItem(STORAGE_KEYS.UPLOAD_DRAFT);
 }
 
