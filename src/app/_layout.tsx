@@ -5,6 +5,9 @@
  * [WEEK 2] : Inisialisasi Stack Navigation (Expo Router), ThemeProvider, dan SplashScreen.
  * [WEEK 6] : Global Offline Blocker & Network State Monitoring (Sprint 05).
  *            Memblokir semua fitur aplikasi secara menyeluruh jika koneksi/Wi-Fi mati.
+ * [WEEK 11 - TASK 01] : Implement Global State (AuthProvider di Root Layout) dan
+ *            pendaftaran rute halaman Settings (Pengaturan) yang tersinkronisasi
+ *            dengan Home (Beranda) dan Profile (Profil).
  * =========================================================================
  */
 
@@ -177,6 +180,8 @@ export default function RootLayout() {
             <Stack.Screen name="lokasi" options={{ headerShown: false }} />
             <Stack.Screen name="unggah" options={{ headerShown: false }} />
             <Stack.Screen name="todo" options={{ headerShown: false }} />
+            {/* [WEEK 11 - TASK 01] Halaman Pengaturan (Settings) terhubung ke Global State */}
+            <Stack.Screen name="settings" options={{ headerShown: false }} />
           </Stack>
 
           {/* ========================================================================= */}

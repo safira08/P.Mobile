@@ -10,12 +10,17 @@
  *            - Dialog pernyataan izin akses lokasi pasca-login (myBCA style).
  *            - Pengambilan koordinat GPS Device nyata & Reverse Geocoding.
  *            - Kartu lokasi kondisional di Tab Profil setelah izin disetujui.
+ * [WEEK 11 - TASK 01] : Implement Global State (Context API):
+ *            - Menggunakan AuthContext sebagai Single Source of Truth lintas halaman.
+ *            - Sinkronisasi data profil pengguna (nama, NIM, jurusan, semester, foto)
+ *              secara real-time antara Beranda (Home), Profil, dan Pengaturan (Settings).
+ *            - Modal Edit Profil di Tab Profil untuk menguji perubahan global state.
  * =========================================================================
  */
 
 import NetInfo, { NetInfoState } from '@react-native-community/netinfo';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
@@ -555,14 +560,71 @@ function formatRupiah(amount: number): string {
 
 export default function DashboardScreen() {
   const router = useRouter();
-  const { user, logout, updateProfilePhoto } = useAuth();
+  const { tab } = useLocalSearchParams<{ tab?: string }>();
+  // [WEEK 11 - TASK 01] Membaca & mengubah Global State pengguna dari AuthContext
+  const {
+    user,
+    isLoggedIn,
+    preferences,
+    lastProfileUpdatedAt,
+    logout,
+    updateProfilePhoto,
+    updateUserProfile,
+  } = useAuth();
   const [isProfileMediaPickerVisible, setIsProfileMediaPickerVisible] = useState(false);
 
-  // State dinamis untuk data akun dari AsyncStorage
+  // [WEEK 11 - TASK 01] State lokal untuk modal form Edit Profil (local UI state)
+  const [isEditProfileModalVisible, setIsEditProfileModalVisible] = useState(false);
+  const [editNamaInput, setEditNamaInput] = useState('');
+  const [editJurusanInput, setEditJurusanInput] = useState('');
+  const [editSemesterInput, setEditSemesterInput] = useState('');
+  const [editEmailInput, setEditEmailInput] = useState('');
+
+  // Fallback data akun dari AsyncStorage jika sesi dibuka ulang
   const [storedNim, setStoredNim] = useState<string>('');
   const [storedNama, setStoredNama] = useState<string>('');
   const [profileAvatarUri, setProfileAvatarUri] = useState<string | null>(null);
   const [isOffline, setIsOffline] = useState(false);
+
+  // [WEEK 11 - TASK 01] Single Source of Truth dari Global State (prioritas utama dari AuthContext)
+  const globalDisplayName = user?.nama || storedNama || 'Mahasiswa';
+  const globalDisplayNim = user?.nim || storedNim || '-';
+  const globalDisplayJurusan = user?.jurusan || 'S1 Informatika';
+  const globalDisplaySemester = user?.semester || 'Semester 5';
+  const globalDisplayEmail = user?.email || '-';
+  const globalAvatarUri = user?.profileImageUri || profileAvatarUri;
+
+  // [WEEK 11 - TASK 01] Handler membuka & menyimpan perubahan profil ke Global State
+  const handleOpenEditProfileModal = () => {
+    setEditNamaInput(globalDisplayName);
+    setEditJurusanInput(globalDisplayJurusan);
+    setEditSemesterInput(globalDisplaySemester);
+    setEditEmailInput(globalDisplayEmail);
+    setIsEditProfileModalVisible(true);
+  };
+
+  const handleSaveProfileChanges = () => {
+    const trimmedNama = editNamaInput.trim();
+    if (!trimmedNama) {
+      Alert.alert('Nama Wajib Diisi', 'Nama pengguna tidak boleh kosong.');
+      return;
+    }
+
+    // Perbarui sumber Global State tunggal agar Home, Profile, dan Settings langsung sinkron
+    updateUserProfile({
+      nama: trimmedNama,
+      jurusan: editJurusanInput.trim() || globalDisplayJurusan,
+      semester: editSemesterInput.trim() || globalDisplaySemester,
+      email: editEmailInput.trim() || globalDisplayEmail,
+    });
+    setStoredNama(trimmedNama);
+    setIsEditProfileModalVisible(false);
+
+    Alert.alert(
+      'Profil Tersinkronisasi (Global State)',
+      `Nama profil diubah menjadi "${trimmedNama}".\n\nBuka tab Beranda (Home) atau halaman Pengaturan (Settings) untuk melihat data yang sama tampil secara otomatis.`
+    );
+  };
 
   useEffect(() => {
     const updateConnectionState = (state: NetInfoState) => {
@@ -782,6 +844,7 @@ export default function DashboardScreen() {
 
         const objectUrl = URL.createObjectURL(pickedFile);
         setProfileAvatarUri(objectUrl);
+        updateProfilePhoto(objectUrl);
         await AsyncStorage.setItem('profile_avatar_uri', objectUrl);
         input.value = '';
       };
@@ -835,6 +898,7 @@ export default function DashboardScreen() {
       if (!result.canceled && result.assets?.[0]?.uri) {
         const nextUri = result.assets[0].uri;
         setProfileAvatarUri(nextUri);
+        updateProfilePhoto(nextUri);
         await AsyncStorage.setItem('profile_avatar_uri', nextUri);
       }
     } catch (error) {
@@ -889,6 +953,19 @@ export default function DashboardScreen() {
   // Active Bottom Navigation Tab: 'beranda' | 'carimk' | 'unggah' | 'bookmark' | 'profil'
   // Default dibuka di 'beranda' untuk menampilkan halaman fetch data materi kuliah
   const [activeTab, setActiveTab] = useState<'beranda' | 'carimk' | 'unggah' | 'bookmark' | 'profil'>('beranda');
+
+  // [WEEK 11 - TASK 01] Mendukung navigasi langsung ke tab tertentu (mis. dari Settings ke Home/Profile)
+  useEffect(() => {
+    if (
+      tab === 'beranda' ||
+      tab === 'carimk' ||
+      tab === 'unggah' ||
+      tab === 'bookmark' ||
+      tab === 'profil'
+    ) {
+      setActiveTab(tab);
+    }
+  }, [tab]);
 
   // State Daftar Catatan
   const [notes, setNotes] = useState<NoteItem[]>(INITIAL_NOTES);
@@ -1116,13 +1193,14 @@ export default function DashboardScreen() {
 
   // =========================================================================
   // RENDER KONTEN TAB: PROFIL (PERSIS SESUAI SCREENSHOT USER)
+  // [WEEK 11 - TASK 01] Membaca & memperbarui data pengguna dari Global State
   // =========================================================================
   const renderProfileTab = () => {
-    // Data dinamis dari AsyncStorage ('user_nim' & 'user_nama') dan AuthContext (tidak hardcoded)
-    const displayNim = storedNim || user?.nim || '-';
-    const displayName = storedNama || user?.nama || 'Mahasiswa';
-    const displayJurusan = user?.jurusan ?? 'S1 Informatika';
-    const displaySemester = user?.semester ?? 'Semester 5';
+    // [WEEK 11 - TASK 01] Data pengguna bersumber langsung dari Global State (AuthContext)
+    const displayNim = globalDisplayNim;
+    const displayName = globalDisplayName;
+    const displayJurusan = globalDisplayJurusan;
+    const displaySemester = globalDisplaySemester;
 
     // Ambil daftar catatan milik user secara dinamis
     const myNotes = notes.filter(n => n.authorNim === displayNim || n.author === displayName);
@@ -1130,12 +1208,12 @@ export default function DashboardScreen() {
 
     return (
       <View style={styles.tabContentContainer}>
-        {/* 1. Header Profil (Sesuai Gambar) */}
+        {/* 1. Header Profil (Sesuai Gambar + Edit Profil Global State Week 11 Task 01) */}
         <View style={styles.profileHeroCard}>
           <View style={styles.profileHeroRow}>
             <Pressable onPress={() => setIsProfileMediaPickerVisible(true)}>
               <View style={styles.avatarContainer}>
-                <StudentVectorAvatar size={74} imageUri={user?.profileImageUri || profileAvatarUri} />
+                <StudentVectorAvatar size={74} imageUri={globalAvatarUri} />
                 <View style={styles.semesterAvatarBadge}>
                   <Text style={styles.semesterAvatarText}>{displaySemester.replace('Semester', 'Sem.')}</Text>
                 </View>
@@ -1148,10 +1226,29 @@ export default function DashboardScreen() {
               </View>
               <Text style={styles.profileNim}>NIM: {displayNim}</Text>
               <Text style={styles.profileMajor}>{displayJurusan} • {displaySemester}</Text>
-              <Pressable style={styles.profileEditButton} onPress={() => setIsProfileMediaPickerVisible(true)}>
-                <Text style={styles.profileEditButtonText}>Ubah foto profil</Text>
-              </Pressable>
+              <View style={styles.profileActionButtonsRow}>
+                {/* [WEEK 11 - TASK 01] Tombol Edit Profil untuk mengubah Global State */}
+                <Pressable
+                  style={styles.profileEditPrimaryButton}
+                  onPress={handleOpenEditProfileModal}
+                  accessibilityRole="button"
+                  accessibilityLabel="Edit Profil Pengguna"
+                >
+                  <Text style={styles.profileEditPrimaryButtonText}>✏️ Edit Profil</Text>
+                </Pressable>
+                <Pressable style={styles.profileEditButton} onPress={() => setIsProfileMediaPickerVisible(true)}>
+                  <Text style={styles.profileEditButtonText}>Ubah foto</Text>
+                </Pressable>
+              </View>
             </View>
+          </View>
+
+          {/* [WEEK 11 - TASK 01] Banner informasi sinkronisasi Global State */}
+          <View style={styles.globalStateSyncBanner}>
+            <View style={styles.globalStateSyncDot} />
+            <Text style={styles.globalStateSyncText}>
+              Global State Aktif{lastProfileUpdatedAt ? ` • Diperbarui ${lastProfileUpdatedAt}` : ' • Sinkron dengan Beranda & Pengaturan'}
+            </Text>
           </View>
         </View>
 
@@ -1346,6 +1443,25 @@ export default function DashboardScreen() {
           <Text style={styles.todoProfileArrow}>›</Text>
         </Pressable>
 
+        {/* [WEEK 11 - TASK 01] Navigasi ke Halaman Pengaturan (Settings) yang membaca Global State */}
+        <Pressable
+          style={styles.settingsProfileCard}
+          onPress={() => router.push('/settings')}
+          accessibilityRole="button"
+          accessibilityLabel="Buka Halaman Pengaturan"
+        >
+          <View style={styles.settingsProfileIconBox}>
+            <Text style={styles.settingsProfileIcon}>⚙️</Text>
+          </View>
+          <View style={styles.historyTextCol}>
+            <Text style={styles.historyTitle}>Pengaturan (Settings)</Text>
+            <Text style={styles.historySub}>
+              Akun {displayName} • Tema {preferences.theme}
+            </Text>
+          </View>
+          <Text style={styles.todoProfileArrow}>›</Text>
+        </Pressable>
+
         {/* 5. Keluar Akun Button */}
         <Pressable style={styles.logoutButtonAlt} onPress={handleLogout}>
           <Svg width={16} height={16} viewBox="0 0 24 24" fill="none">
@@ -1414,6 +1530,57 @@ export default function DashboardScreen() {
 
     return (
       <View style={styles.tabContentContainer}>
+        {/* ========================================================================= */}
+        {/* [WEEK 11 - TASK 01] KARTU SAPAAN & AKUN GLOBAL STATE DI BERANDA (HOME)    */}
+        {/* Membaca sumber data tunggal dari AuthContext agar konsisten dengan        */}
+        {/* halaman Profil dan Pengaturan (Settings).                                 */}
+        {/* ========================================================================= */}
+        <View style={styles.homeUserCard}>
+          <View style={styles.homeUserTopRow}>
+            <Pressable
+              style={styles.homeUserIdentityRow}
+              onPress={() => setActiveTab('profil')}
+              accessibilityRole="button"
+              accessibilityLabel="Lihat Profil Pengguna"
+            >
+              <StudentVectorAvatar size={46} imageUri={globalAvatarUri} />
+              <View style={styles.homeUserTextCol}>
+                <View style={styles.homeUserGreetingRow}>
+                  <Text style={styles.homeUserGreeting} numberOfLines={1}>
+                    Halo, {globalDisplayName}!
+                  </Text>
+                  <View style={styles.homeStatusBadge}>
+                    <Text style={styles.homeStatusBadgeText}>
+                      {isLoggedIn ? 'AKUN AKTIF' : 'TAMU'}
+                    </Text>
+                  </View>
+                </View>
+                <Text style={styles.homeUserMeta} numberOfLines={1}>
+                  {globalDisplayJurusan} • {globalDisplaySemester}
+                </Text>
+                <Text style={styles.homeUserNim} numberOfLines={1}>
+                  NIM: {globalDisplayNim} • Tema: {preferences.theme}
+                </Text>
+              </View>
+            </Pressable>
+          </View>
+
+          <View style={styles.homeUserQuickActions}>
+            <Pressable
+              style={styles.homeQuickActionBtn}
+              onPress={() => setActiveTab('profil')}
+            >
+              <Text style={styles.homeQuickActionText}>👤 Edit di Profil</Text>
+            </Pressable>
+            <Pressable
+              style={[styles.homeQuickActionBtn, styles.homeQuickActionBtnSecondary]}
+              onPress={() => router.push('/settings')}
+            >
+              <Text style={styles.homeQuickActionTextSecondary}>⚙️ Pengaturan</Text>
+            </Pressable>
+          </View>
+        </View>
+
         {/* Wallet / Saldo Card Mahasiswa SIMAK */}
         <View style={styles.walletCard}>
           <View style={styles.walletLeftCol}>
@@ -1723,6 +1890,16 @@ export default function DashboardScreen() {
                 <Text style={{ fontSize: 16 }}>🗺️</Text>
               </Pressable>
 
+              {/* [WEEK 11 - TASK 01] Tombol Cepat ke Halaman Pengaturan (Settings) */}
+              <Pressable
+                style={styles.mapQuickBtn}
+                onPress={() => router.push('/settings')}
+                accessibilityRole="button"
+                accessibilityLabel="Pengaturan Akun"
+              >
+                <Text style={{ fontSize: 16 }}>⚙️</Text>
+              </Pressable>
+
               <Pressable
                 style={styles.bellBtn}
                 onPress={async () => {
@@ -1742,7 +1919,7 @@ export default function DashboardScreen() {
               </Pressable>
 
               <Pressable onPress={() => setActiveTab('profil')}>
-                <MiniHeaderAvatar imageUri={profileAvatarUri} />
+                <MiniHeaderAvatar imageUri={globalAvatarUri} />
               </Pressable>
             </View>
           </View>
@@ -2245,6 +2422,92 @@ export default function DashboardScreen() {
             </ScrollView>
           </SafeAreaView>
         </Modal>
+
+        {/* ========================================================================= */}
+        {/* [WEEK 11 - TASK 01] MODAL EDIT PROFIL PENGGUNA (GLOBAL STATE)             */}
+        {/* Perubahan disimpan ke AuthContext dan langsung tampil di Home & Settings  */}
+        {/* ========================================================================= */}
+        <Modal
+          visible={isEditProfileModalVisible}
+          transparent
+          animationType="fade"
+          onRequestClose={() => setIsEditProfileModalVisible(false)}
+        >
+          <View style={styles.modalOverlay}>
+            <View style={styles.editProfileModalCard}>
+              <View style={styles.editProfileModalHeader}>
+                <View style={styles.editProfileBadge}>
+                  <Text style={styles.editProfileBadgeText}>WEEK 11 • TASK 01 • GLOBAL STATE</Text>
+                </View>
+                <Text style={styles.editProfileModalTitle}>Ubah Data Profil</Text>
+                <Text style={styles.editProfileModalSubtitle}>
+                  Perubahan di sini memperbarui Global State dan otomatis sinkron ke halaman Beranda (Home), Profil, dan Pengaturan (Settings).
+                </Text>
+              </View>
+
+              <View style={styles.editProfileFieldGroup}>
+                <Text style={styles.editProfileFieldLabel}>Nama Lengkap</Text>
+                <TextInput
+                  style={styles.editProfileInput}
+                  value={editNamaInput}
+                  onChangeText={setEditNamaInput}
+                  placeholder="Masukkan nama pengguna"
+                  placeholderTextColor="#94A3B8"
+                />
+              </View>
+
+              <View style={styles.editProfileFieldGroup}>
+                <Text style={styles.editProfileFieldLabel}>Program Studi / Jurusan</Text>
+                <TextInput
+                  style={styles.editProfileInput}
+                  value={editJurusanInput}
+                  onChangeText={setEditJurusanInput}
+                  placeholder="Contoh: S1 Informatika"
+                  placeholderTextColor="#94A3B8"
+                />
+              </View>
+
+              <View style={styles.editProfileFieldGroup}>
+                <Text style={styles.editProfileFieldLabel}>Semester</Text>
+                <TextInput
+                  style={styles.editProfileInput}
+                  value={editSemesterInput}
+                  onChangeText={setEditSemesterInput}
+                  placeholder="Contoh: Semester 5"
+                  placeholderTextColor="#94A3B8"
+                />
+              </View>
+
+              <View style={styles.editProfileFieldGroup}>
+                <Text style={styles.editProfileFieldLabel}>Email Kampus</Text>
+                <TextInput
+                  style={styles.editProfileInput}
+                  value={editEmailInput}
+                  onChangeText={setEditEmailInput}
+                  placeholder="nama@webmail.umm.ac.id"
+                  placeholderTextColor="#94A3B8"
+                  keyboardType="email-address"
+                  autoCapitalize="none"
+                />
+              </View>
+
+              <View style={styles.modalActionsRow}>
+                <Pressable
+                  style={styles.cancelBtn}
+                  onPress={() => setIsEditProfileModalVisible(false)}
+                >
+                  <Text style={styles.cancelBtnText}>Batal</Text>
+                </Pressable>
+                <Pressable
+                  style={styles.confirmPayBtn}
+                  onPress={handleSaveProfileChanges}
+                >
+                  <Text style={styles.confirmPayBtnText}>Simpan ke Global State</Text>
+                </Pressable>
+              </View>
+            </View>
+          </View>
+        </Modal>
       </View>
     </View>
   );
@@ -2380,7 +2643,6 @@ const styles = StyleSheet.create({
     color: '#334155',
   },
   profileEditButton: {
-    marginTop: 10,
     alignSelf: 'flex-start',
     backgroundColor: '#E0F2FE',
     borderRadius: 10,
@@ -4171,5 +4433,222 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 14,
     fontWeight: '700',
+  },
+
+  // =========================================================================
+  // [WEEK 11 - TASK 01] STYLES: GLOBAL STATE CARD (HOME), EDIT PROFIL & SETTINGS LINK
+  // =========================================================================
+  homeUserCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 18,
+    padding: 15,
+    marginBottom: 14,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    ...Platform.select({
+      ios: {
+        shadowColor: '#0F2850',
+        shadowOffset: { width: 0, height: 3 },
+        shadowOpacity: 0.06,
+        shadowRadius: 8,
+      },
+      android: {
+        elevation: 2,
+      },
+      web: {
+        boxShadow: '0 3px 10px rgba(15, 40, 80, 0.06)',
+      },
+    }),
+  },
+  homeUserTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 12,
+  },
+  homeUserIdentityRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    flex: 1,
+  },
+  homeUserTextCol: {
+    flex: 1,
+  },
+  homeUserGreetingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    marginBottom: 2,
+  },
+  homeUserGreeting: {
+    fontSize: 16,
+    fontWeight: '800',
+    color: '#0F2850',
+    flexShrink: 1,
+  },
+  homeStatusBadge: {
+    backgroundColor: '#DCFCE7',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 99,
+  },
+  homeStatusBadgeText: {
+    fontSize: 9.5,
+    fontWeight: '800',
+    color: '#15803D',
+    letterSpacing: 0.4,
+  },
+  homeUserMeta: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#334155',
+  },
+  homeUserNim: {
+    fontSize: 11,
+    color: '#64748B',
+    marginTop: 2,
+  },
+  homeUserQuickActions: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  homeQuickActionBtn: {
+    flex: 1,
+    backgroundColor: '#0F2850',
+    borderRadius: 10,
+    paddingVertical: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  homeQuickActionText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  homeQuickActionBtnSecondary: {
+    backgroundColor: '#EFF6FF',
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+  },
+  homeQuickActionTextSecondary: {
+    color: '#0F2850',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  profileActionButtonsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 10,
+  },
+  profileEditPrimaryButton: {
+    backgroundColor: '#0F2850',
+    borderRadius: 10,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+  },
+  profileEditPrimaryButtonText: {
+    fontSize: 11.5,
+    fontWeight: '800',
+    color: '#FFFFFF',
+  },
+  globalStateSyncBanner: {
+    marginTop: 12,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: '#F1F5F9',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  globalStateSyncDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+    backgroundColor: '#10B981',
+  },
+  globalStateSyncText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#475569',
+    flex: 1,
+  },
+  settingsProfileCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    padding: 14,
+    marginBottom: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  settingsProfileIconBox: {
+    width: 42,
+    height: 42,
+    borderRadius: 12,
+    backgroundColor: '#EFF6FF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  settingsProfileIcon: {
+    fontSize: 20,
+  },
+  editProfileModalCard: {
+    width: '100%',
+    maxWidth: 400,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 22,
+    padding: 20,
+  },
+  editProfileModalHeader: {
+    marginBottom: 14,
+  },
+  editProfileBadge: {
+    alignSelf: 'flex-start',
+    backgroundColor: '#E0F2FE',
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 99,
+    marginBottom: 8,
+  },
+  editProfileBadgeText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#0369A1',
+    letterSpacing: 0.5,
+  },
+  editProfileModalTitle: {
+    fontSize: 19,
+    fontWeight: '800',
+    color: '#0F2850',
+    marginBottom: 4,
+  },
+  editProfileModalSubtitle: {
+    fontSize: 12,
+    color: '#64748B',
+    lineHeight: 18,
+  },
+  editProfileFieldGroup: {
+    marginBottom: 12,
+  },
+  editProfileFieldLabel: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: '#334155',
+    marginBottom: 5,
+  },
+  editProfileInput: {
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: 11,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 13.5,
+    color: '#0F172A',
+    backgroundColor: '#F8FAFC',
   },
 });

@@ -1,7 +1,24 @@
+/**
+ * =========================================================================
+ * [WEEK 11 - TASK 01] : IMPLEMENT GLOBAL STATE (CONTEXT API)
+ * =========================================================================
+ * Sumber state tunggal (Single Source of Truth) untuk data pengguna dan
+ * preferensi aplikasi yang dibagikan lintas halaman:
+ * - Home / Beranda (src/app/dashboard.tsx)
+ * - Profile / Profil (src/app/dashboard.tsx)
+ * - Settings / Pengaturan (src/app/settings.tsx)
+ *
+ * Alur uji sinkronisasi Task 01:
+ * Ubah nama atau profil pada halaman Profile / Settings -> Global State
+ * diperbarui -> halaman Home, Profile, dan Settings otomatis menampilkan
+ * data pengguna yang sama secara konsisten.
+ * =========================================================================
+ */
+
 import React, { createContext, ReactNode, useContext, useRef, useState } from 'react';
 
 // ==========================================
-// TIPE DATA
+// TIPE DATA GLOBAL STATE (WEEK 11 - TASK 01)
 // ==========================================
 export interface UserData {
   nama: string;
@@ -11,6 +28,24 @@ export interface UserData {
   email: string;
   profileImageUri?: string;
 }
+
+// [WEEK 11 - TASK 01] Tipe payload pembaruan profil pengguna pada Global State
+export type UpdateUserProfilePayload = Partial<
+  Pick<UserData, 'nama' | 'jurusan' | 'semester' | 'email' | 'profileImageUri'>
+>;
+
+// [WEEK 11 - TASK 01] Preferensi global aplikasi (siap dihubungkan ke AsyncStorage di Task 02)
+export type AppThemePreference = 'Terang' | 'Gelap';
+
+export interface UserPreferences {
+  theme: AppThemePreference;
+  notificationsEnabled: boolean;
+}
+
+export const DEFAULT_USER_PREFERENCES: UserPreferences = {
+  theme: 'Terang',
+  notificationsEnabled: true,
+};
 
 // Data yang disimpan di "database" in-memory (per sesi)
 interface StoredAccount {
@@ -36,9 +71,14 @@ export type LoginResult =
 interface AuthContextType {
   user: UserData | null;
   isLoggedIn: boolean;
+  // [WEEK 11 - TASK 01] Global State preferensi & aksi pembaruan profil lintas halaman
+  preferences: UserPreferences;
+  lastProfileUpdatedAt: string | null;
   login: (nim: string, password: string) => LoginResult;
   logout: () => void;
   updateProfilePhoto: (uri: string) => void;
+  updateUserProfile: (updates: UpdateUserProfilePayload) => void;
+  updatePreferences: (updates: Partial<UserPreferences>) => void;
   register: (params: {
     nim: string;
     nama: string;
@@ -131,13 +171,17 @@ function deriveJurusanFromNim(nim: string): string {
 }
 
 // ==========================================
-// CONTEXT
+// CONTEXT (WEEK 11 - TASK 01: GLOBAL STATE)
 // ==========================================
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   // Set default user langsung ke safira (S1 Informatika, Semester 5)
   const [user, setUser] = useState<UserData | null>(DEFAULT_USER);
+
+  // [WEEK 11 - TASK 01] State global preferensi & penanda waktu pembaruan profil
+  const [preferences, setPreferences] = useState<UserPreferences>(DEFAULT_USER_PREFERENCES);
+  const [lastProfileUpdatedAt, setLastProfileUpdatedAt] = useState<string | null>(null);
 
   // Database akun in-memory (sudah pre-seed akun safira)
   const accountsDb = useRef<StoredAccount[]>([
@@ -213,20 +257,94 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(null);
   };
 
-  const updateProfilePhoto = (uri: string) => {
+  // ── [WEEK 11 - TASK 01] Update Profil Global (Single Source of Truth) ──
+  // Digunakan di Profile & Settings; perubahan langsung tersinkron ke Home, Profile, dan Settings.
+  const updateUserProfile = (updates: UpdateUserProfilePayload) => {
     if (!user) {
       return;
     }
 
-    setUser({ ...user, profileImageUri: uri });
+    const nextNama =
+      typeof updates.nama === 'string' && updates.nama.trim().length > 0
+        ? updates.nama.trim()
+        : user.nama;
+    const nextJurusan =
+      typeof updates.jurusan === 'string' && updates.jurusan.trim().length > 0
+        ? updates.jurusan.trim()
+        : user.jurusan;
+    const nextSemester =
+      typeof updates.semester === 'string' && updates.semester.trim().length > 0
+        ? updates.semester.trim()
+        : user.semester;
+    const nextEmail =
+      typeof updates.email === 'string' && updates.email.trim().length > 0
+        ? updates.email.trim().toLowerCase()
+        : user.email;
+    const nextProfileImageUri =
+      updates.profileImageUri !== undefined
+        ? updates.profileImageUri
+        : user.profileImageUri;
+
+    const updatedUser: UserData = {
+      ...user,
+      nama: nextNama,
+      jurusan: nextJurusan,
+      semester: nextSemester,
+      email: nextEmail,
+      profileImageUri: nextProfileImageUri,
+    };
+
+    setUser(updatedUser);
+
     accountsDb.current = accountsDb.current.map((account) =>
-      account.nim === user.nim ? { ...account, profileImageUri: uri } : account
+      account.nim === user.nim
+        ? {
+            ...account,
+            nama: updatedUser.nama,
+            jurusan: updatedUser.jurusan,
+            semester: updatedUser.semester,
+            email: updatedUser.email,
+            profileImageUri: updatedUser.profileImageUri,
+          }
+        : account
     );
+
+    setLastProfileUpdatedAt(
+      new Date().toLocaleTimeString('id-ID', {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      })
+    );
+  };
+
+  const updateProfilePhoto = (uri: string) => {
+    updateUserProfile({ profileImageUri: uri });
+  };
+
+  // ── [WEEK 11 - TASK 01] Update Preferensi Global ──────────────────
+  // Dibagikan ke Settings & layar lain (siap untuk Task 02 AsyncStorage Persistence).
+  const updatePreferences = (updates: Partial<UserPreferences>) => {
+    setPreferences((prev) => ({
+      ...prev,
+      ...updates,
+    }));
   };
 
   return (
     <AuthContext.Provider
-      value={{ user, login, logout, updateProfilePhoto, register, isLoggedIn: user !== null }}
+      value={{
+        user,
+        preferences,
+        lastProfileUpdatedAt,
+        login,
+        logout,
+        updateProfilePhoto,
+        updateUserProfile,
+        updatePreferences,
+        register,
+        isLoggedIn: user !== null,
+      }}
     >
       {children}
     </AuthContext.Provider>
@@ -234,7 +352,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 }
 
 // ==========================================
-// HOOK
+// HOOKS (WEEK 11 - TASK 01)
 // ==========================================
 export function useAuth(): AuthContextType {
   const context = useContext(AuthContext);
@@ -243,3 +361,6 @@ export function useAuth(): AuthContextType {
   }
   return context;
 }
+
+// [WEEK 11 - TASK 01] Alias semantik untuk membaca & mengubah Global State pengguna
+export const useGlobalUserState = useAuth;
