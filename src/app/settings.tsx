@@ -1,25 +1,29 @@
 /**
  * =========================================================================
  * [WEEK 11 - TASK 01] : HALAMAN PENGATURAN (SETTINGS) - GLOBAL STATE SYNC
+ * [WEEK 12 - TASK 02] : IMPLEMENT PERSISTENCE (ASYNCSTORAGE)
  * =========================================================================
- * Halaman Settings yang membaca dan memperbarui data pengguna dari sumber
- * Global State tunggal (AuthContext / Context API).
+ * Halaman Settings yang membaca dan memperbarui data pengguna & preferensi
+ * dari sumber Global State tunggal (AuthContext / Context API) serta
+ * mempertahankannya menggunakan AsyncStorage agar nilai tetap pulih setelah
+ * aplikasi ditutup dan dibuka kembali (Hydration & Rehydration).
  *
  * Konsistensi lintas halaman (Task 01):
  * - Home / Beranda (src/app/dashboard.tsx)
  * - Profile / Profil (src/app/dashboard.tsx)
  * - Settings / Pengaturan (src/app/settings.tsx)
  *
- * Catatan untuk tim:
- * - State preferensi (tema & notifikasi) sudah dikelola di Global State
- *   sehingga siap dilanjutkan ke AsyncStorage Persistence pada Task 02.
+ * Persistensi data (Task 02):
+ * - Persistent State: Profil non-sensitif, Mode Tema, Notifikasi Akademik,
+ *   dan Filter Kesulitan Catatan Default.
+ * - Temporary State (tidak disimpan): Teks pencarian & status modal.
  * =========================================================================
  */
 
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useRouter } from 'expo-router';
-import React, { useEffect, useState } from 'react';
+import { useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   Image,
   Platform,
@@ -33,7 +37,19 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
-import { AppThemePreference, useAuth } from '../context/AuthContext';
+import {
+  AppThemePreference,
+  DifficultyFilterPreference,
+  useAuth,
+} from '../context/AuthContext';
+
+const DIFFICULTY_OPTIONS: { value: DifficultyFilterPreference; label: string }[] = [
+  { value: 'semua', label: 'Semua' },
+  { value: 'dasar', label: 'Dasar' },
+  { value: 'menengah', label: 'Menengah' },
+  { value: 'sulit', label: 'Sulit' },
+  { value: 'eksklusif', label: 'Eksklusif' },
+];
 
 function ArrowLeftIcon({ size = 20, color = '#0F2850' }: { size?: number; color?: string }) {
   return (
@@ -52,28 +68,48 @@ function ArrowLeftIcon({ size = 20, color = '#0F2850' }: { size?: number; color?
 export default function SettingsScreen() {
   const router = useRouter();
 
-  // [WEEK 11 - TASK 01] Membaca sumber Global State yang sama dengan Home & Profile
+  // [WEEK 11 - TASK 01 & WEEK 12 - TASK 02] Global State + AsyncStorage Persistence
   const {
     user,
     isLoggedIn,
     preferences,
     lastProfileUpdatedAt,
+    isHydrated,
+    hydrationStatus,
+    hasPersistedData,
+    lastPersistedAt,
     updateUserProfile,
     updatePreferences,
+    persistStateNow,
+    rehydrateFromStorage,
+    clearPersistedState,
     logout,
   } = useAuth();
 
-  // Local state untuk input form edit cepat di halaman Settings
-  const [quickName, setQuickName] = useState(user?.nama ?? '');
-  const [quickJurusan, setQuickJurusan] = useState(user?.jurusan ?? '');
-  const [quickSemester, setQuickSemester] = useState(user?.semester ?? '');
+  // Local state (temporary UI state) untuk input form edit cepat di halaman Settings.
+  // Menggunakan syncKey agar field otomatis ter-reset mengikuti Global State saat user berubah/rehydrate.
+  const userSyncKey = `${user?.nama ?? ''}|${user?.jurusan ?? ''}|${user?.semester ?? ''}`;
+  const [draftProfile, setDraftProfile] = useState<{
+    syncKey: string;
+    nama: string;
+    jurusan: string;
+    semester: string;
+  } | null>(null);
+  const [isStorageBusy, setIsStorageBusy] = useState(false);
 
-  // Sinkronkan field form setiap kali Global State user berubah dari halaman lain
-  useEffect(() => {
-    setQuickName(user?.nama ?? '');
-    setQuickJurusan(user?.jurusan ?? '');
-    setQuickSemester(user?.semester ?? '');
-  }, [user?.nama, user?.jurusan, user?.semester]);
+  const isDraftActive = draftProfile?.syncKey === userSyncKey;
+  const quickName = isDraftActive ? draftProfile.nama : (user?.nama ?? '');
+  const quickJurusan = isDraftActive ? draftProfile.jurusan : (user?.jurusan ?? '');
+  const quickSemester = isDraftActive ? draftProfile.semester : (user?.semester ?? '');
+
+  const updateDraftField = (field: 'nama' | 'jurusan' | 'semester', value: string) => {
+    setDraftProfile({
+      syncKey: userSyncKey,
+      nama: field === 'nama' ? value : quickName,
+      jurusan: field === 'jurusan' ? value : quickJurusan,
+      semester: field === 'semester' ? value : quickSemester,
+    });
+  };
 
   const handleSaveFromSettings = () => {
     const trimmed = quickName.trim();
@@ -82,7 +118,7 @@ export default function SettingsScreen() {
       return;
     }
 
-    // [WEEK 11 - TASK 01] Perbarui Global State dari halaman Settings
+    // [TASK 01 + TASK 02] Perbarui Global State sekaligus simpan ke AsyncStorage
     updateUserProfile({
       nama: trimmed,
       jurusan: quickJurusan.trim() || user?.jurusan || 'S1 Informatika',
@@ -90,27 +126,80 @@ export default function SettingsScreen() {
     });
 
     Alert.alert(
-      'Global State Diperbarui ✓',
-      `Data pengguna diperbarui menjadi "${trimmed}".\n\nKembali ke Beranda (Home) atau Profil untuk memverifikasi sinkronisasi data.`
+      'Profil Disimpan & Tersinkronisasi ✓',
+      `Data pengguna diperbarui menjadi "${trimmed}" dan langsung disimpan ke AsyncStorage.\n\nNilai ini akan tetap pulih meskipun aplikasi ditutup dan dibuka kembali.`
     );
   };
 
   const handleSelectTheme = (theme: AppThemePreference) => {
-    // [WEEK 11 - TASK 01] Update preferensi tema pada Global State
+    // [TASK 01 + TASK 02] Update preferensi tema pada Global State & AsyncStorage
     updatePreferences({ theme });
   };
 
-  const handleLogout = async () => {
-    try {
-      await AsyncStorage.removeItem('user_token');
-      await AsyncStorage.removeItem('user_nim');
-      await AsyncStorage.removeItem('user_nama');
-      await AsyncStorage.removeItem('profile_avatar_uri');
-      logout();
-      router.replace('/login');
-    } catch (err) {
-      console.error('Gagal logout dari Settings:', err);
+  const handleSelectDifficultyFilter = (defaultDifficultyFilter: DifficultyFilterPreference) => {
+    // [TASK 02] Simpan preferensi filter kesulitan catatan default ke AsyncStorage
+    updatePreferences({ defaultDifficultyFilter });
+  };
+
+  const handleManualPersist = async () => {
+    setIsStorageBusy(true);
+    const ok = await persistStateNow();
+    setIsStorageBusy(false);
+
+    if (ok) {
+      Alert.alert(
+        'State Tersimpan di AsyncStorage ✓',
+        `Data yang dipertahankan:\n• Nama: ${user?.nama || '-'}\n• Tema: ${preferences.theme}\n• Notifikasi Akademik: ${preferences.notificationsEnabled ? 'Aktif' : 'Nonaktif'}\n• Filter Catatan: ${preferences.defaultDifficultyFilter.toUpperCase()}\n\nUji Task 02: tutup aplikasi sepenuhnya lalu buka kembali untuk memastikan seluruh nilai ini dipulihkan.`
+      );
+    } else {
+      Alert.alert('Gagal Menyimpan', 'Terjadi kesalahan saat menulis ke AsyncStorage.');
     }
+  };
+
+  const handleRehydrateCheck = async () => {
+    setIsStorageBusy(true);
+    const found = await rehydrateFromStorage();
+    setIsStorageBusy(false);
+
+    if (found) {
+      Alert.alert(
+        'Rehydration Berhasil ✓',
+        'Data profil dan preferensi berhasil dimuat ulang dari AsyncStorage dan dipulihkan ke UI.'
+      );
+    } else {
+      Alert.alert(
+        'Belum Ada Simpanan',
+        'AsyncStorage belum memiliki data persisten. Ubah profil/preferensi lalu tekan Simpan State.'
+      );
+    }
+  };
+
+  const handleClearPersisted = () => {
+    Alert.alert(
+      'Hapus Simpanan AsyncStorage?',
+      'Preferensi (tema, notifikasi, filter catatan) dan data profil tersimpan akan dikembalikan ke nilai default.',
+      [
+        { text: 'Batal', style: 'cancel' },
+        {
+          text: 'Hapus Simpanan',
+          style: 'destructive',
+          onPress: async () => {
+            setIsStorageBusy(true);
+            await clearPersistedState();
+            setIsStorageBusy(false);
+            Alert.alert(
+              'Simpanan Dihapus',
+              'Data persisten di AsyncStorage telah dihapus dan dikembalikan ke nilai default.'
+            );
+          },
+        },
+      ]
+    );
+  };
+
+  const handleLogout = () => {
+    logout();
+    router.replace('/login');
   };
 
   const isDarkPreview = preferences.theme === 'Gelap';
@@ -120,6 +209,14 @@ export default function SettingsScreen() {
     .slice(0, 2)
     .map((part) => part[0]?.toUpperCase() || '')
     .join('');
+
+  const persistenceBadgeLabel = !isHydrated
+    ? 'MEMUAT...'
+    : hydrationStatus === 'restored'
+      ? 'DIPULIHKAN DARI STORAGE'
+      : hasPersistedData
+        ? 'TERSIMPAN'
+        : 'NILAI DEFAULT';
 
   return (
     <View style={[styles.outerContainer, isDarkPreview && styles.outerContainerDark]}>
@@ -140,7 +237,7 @@ export default function SettingsScreen() {
                 Pengaturan (Settings)
               </Text>
               <Text style={[styles.topBarSub, isDarkPreview && styles.textMutedDark]}>
-                Week 11 • Task 01 • Global State Sync
+                Sprint 10 • Task 01 Global State & Task 02 Persistence
               </Text>
             </View>
           </View>
@@ -151,8 +248,7 @@ export default function SettingsScreen() {
             showsVerticalScrollIndicator={false}
           >
             {/* =============================================================== */}
-            {/* [WEEK 11 - TASK 01] KARTU DATA PENGGUNA DARI GLOBAL STATE       */}
-            {/* Menampilkan nilai persis sama dengan halaman Home & Profile     */}
+            {/* [TASK 01] KARTU DATA PENGGUNA DARI GLOBAL STATE                 */}
             {/* =============================================================== */}
             <View style={[styles.card, isDarkPreview && styles.cardDark]}>
               <View style={styles.cardBadgeRow}>
@@ -192,20 +288,20 @@ export default function SettingsScreen() {
                 <Text style={[styles.syncInfoText, isDarkPreview && styles.textMutedDark]}>
                   {lastProfileUpdatedAt
                     ? `Terakhir disinkronkan pada pukul ${lastProfileUpdatedAt}.`
-                    : 'Data di atas dibaca langsung dari AuthContext (Global State) yang sama dengan Beranda dan Profil.'}
+                    : 'Data di atas dibaca dari AuthContext (Global State) dan otomatis dipertahankan di AsyncStorage.'}
                 </Text>
               </View>
             </View>
 
             {/* =============================================================== */}
-            {/* [WEEK 11 - TASK 01] UBAH PROFIL DARI SETTINGS (UJI SINKRONISASI)*/}
+            {/* [TASK 01 + TASK 02] UBAH PROFIL DARI SETTINGS                   */}
             {/* =============================================================== */}
             <View style={[styles.card, isDarkPreview && styles.cardDark]}>
               <Text style={[styles.sectionTitle, isDarkPreview && styles.textLight]}>
-                Ubah Data Profil (Global State)
+                Ubah Data Profil (Global State & Persisten)
               </Text>
               <Text style={[styles.sectionSub, isDarkPreview && styles.textMutedDark]}>
-                Perubahan dari sini akan langsung tercermin di halaman Beranda (Home) dan Profil.
+                Perubahan langsung sinkron ke Beranda & Profil serta tersimpan di AsyncStorage.
               </Text>
 
               <Text style={[styles.fieldLabel, isDarkPreview && styles.textMutedDark]}>
@@ -214,7 +310,7 @@ export default function SettingsScreen() {
               <TextInput
                 style={[styles.input, isDarkPreview && styles.inputDark]}
                 value={quickName}
-                onChangeText={setQuickName}
+                onChangeText={(val) => updateDraftField('nama', val)}
                 placeholder="Masukkan nama pengguna"
                 placeholderTextColor="#94A3B8"
               />
@@ -225,7 +321,7 @@ export default function SettingsScreen() {
               <TextInput
                 style={[styles.input, isDarkPreview && styles.inputDark]}
                 value={quickJurusan}
-                onChangeText={setQuickJurusan}
+                onChangeText={(val) => updateDraftField('jurusan', val)}
                 placeholder="Contoh: S1 Informatika"
                 placeholderTextColor="#94A3B8"
               />
@@ -236,7 +332,7 @@ export default function SettingsScreen() {
               <TextInput
                 style={[styles.input, isDarkPreview && styles.inputDark]}
                 value={quickSemester}
-                onChangeText={setQuickSemester}
+                onChangeText={(val) => updateDraftField('semester', val)}
                 placeholder="Contoh: Semester 5"
                 placeholderTextColor="#94A3B8"
               />
@@ -247,23 +343,44 @@ export default function SettingsScreen() {
                 accessibilityRole="button"
                 accessibilityLabel="Simpan Perubahan Profil Global"
               >
-                <Text style={styles.primaryBtnText}>Simpan & Sinkronkan ke Semua Halaman</Text>
+                <Text style={styles.primaryBtnText}>Simpan & Pertahankan ke Semua Halaman</Text>
               </Pressable>
             </View>
 
             {/* =============================================================== */}
-            {/* [WEEK 11 - TASK 01] PREFERENSI GLOBAL APLIKASI                  */}
+            {/* [TASK 02] PREFERENSI APLIKASI (PERSISTENT STATE - ASYNCSTORAGE) */}
             {/* =============================================================== */}
             <View style={[styles.card, isDarkPreview && styles.cardDark]}>
+              <View style={styles.cardBadgeRow}>
+                <View style={styles.persistBadge}>
+                  <Text style={styles.persistBadgeText}>TASK 02 • ASYNCSTORAGE PERSISTENCE</Text>
+                </View>
+                <View
+                  style={[
+                    styles.statusPill,
+                    !hasPersistedData && styles.statusPillNeutral,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.statusPillText,
+                      !hasPersistedData && styles.statusPillTextNeutral,
+                    ]}
+                  >
+                    {persistenceBadgeLabel}
+                  </Text>
+                </View>
+              </View>
+
               <Text style={[styles.sectionTitle, isDarkPreview && styles.textLight]}>
-                Preferensi Aplikasi (Global State)
+                Preferensi Aplikasi SIMAK
               </Text>
               <Text style={[styles.sectionSub, isDarkPreview && styles.textMutedDark]}>
-                Preferensi ini tersimpan di Global State dan dibaca oleh Beranda, Profil, dan Pengaturan.
+                Seluruh preferensi di bawah otomatis disimpan ke AsyncStorage dan dipulihkan saat aplikasi dimulai kembali (Hydration & Rehydration).
               </Text>
 
               <Text style={[styles.fieldLabel, isDarkPreview && styles.textMutedDark]}>
-                Mode Tema
+                Mode Tema Tampilan
               </Text>
               <View style={styles.themeToggleRow}>
                 {(['Terang', 'Gelap'] as AppThemePreference[]).map((option) => {
@@ -292,13 +409,43 @@ export default function SettingsScreen() {
                 })}
               </View>
 
+              <Text style={[styles.fieldLabel, isDarkPreview && styles.textMutedDark]}>
+                Filter Kesulitan Catatan Default (Beranda)
+              </Text>
+              <View style={styles.chipWrapRow}>
+                {DIFFICULTY_OPTIONS.map((opt) => {
+                  const selected = preferences.defaultDifficultyFilter === opt.value;
+                  return (
+                    <Pressable
+                      key={opt.value}
+                      style={[
+                        styles.filterChipBtn,
+                        isDarkPreview && styles.filterChipBtnDark,
+                        selected && styles.filterChipBtnSelected,
+                      ]}
+                      onPress={() => handleSelectDifficultyFilter(opt.value)}
+                    >
+                      <Text
+                        style={[
+                          styles.filterChipText,
+                          isDarkPreview && styles.textLight,
+                          selected && styles.filterChipTextSelected,
+                        ]}
+                      >
+                        {opt.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+
               <View style={[styles.switchRow, isDarkPreview && styles.switchRowDark]}>
                 <View style={{ flex: 1, paddingRight: 12 }}>
                   <Text style={[styles.switchTitle, isDarkPreview && styles.textLight]}>
                     Notifikasi Akademik
                   </Text>
                   <Text style={[styles.switchSub, isDarkPreview && styles.textMutedDark]}>
-                    Status saat ini: {preferences.notificationsEnabled ? 'Aktif' : 'Nonaktif'}
+                    Status tersimpan: {preferences.notificationsEnabled ? 'Aktif' : 'Nonaktif'}
                   </Text>
                 </View>
                 <Switch
@@ -308,14 +455,74 @@ export default function SettingsScreen() {
                   thumbColor="#FFFFFF"
                 />
               </View>
+
+              {/* Status & Kontrol AsyncStorage untuk Verifikasi Demo Task 02 */}
+              <View style={[styles.persistencePanel, isDarkPreview && styles.persistencePanelDark]}>
+                <Text style={[styles.persistencePanelTitle, isDarkPreview && styles.textLight]}>
+                  Status Penyimpanan Lokal (AsyncStorage)
+                </Text>
+                <Text style={[styles.persistencePanelMeta, isDarkPreview && styles.textMutedDark]}>
+                  {lastPersistedAt
+                    ? `Terakhir disimpan: pukul ${lastPersistedAt}`
+                    : 'Belum ada penyimpanan manual/perubahan tersimpan.'}
+                </Text>
+                <Text style={[styles.persistencePanelHint, isDarkPreview && styles.textMutedDark]}>
+                  • Persistent: Profil non-sensitif, Tema ({preferences.theme}), Notifikasi ({preferences.notificationsEnabled ? 'Aktif' : 'Nonaktif'}), Filter ({preferences.defaultDifficultyFilter}).
+                  {'\n'}• Temporary (tidak disimpan): Teks pencarian & modal terbuka.
+                </Text>
+
+                {isStorageBusy ? (
+                  <View style={styles.busyRow}>
+                    <ActivityIndicator size="small" color="#0284C7" />
+                    <Text style={[styles.persistencePanelMeta, isDarkPreview && styles.textMutedDark]}>
+                      Memproses AsyncStorage...
+                    </Text>
+                  </View>
+                ) : (
+                  <View style={styles.persistenceBtnCol}>
+                    <Pressable
+                      style={styles.persistPrimaryBtn}
+                      onPress={handleManualPersist}
+                      accessibilityRole="button"
+                      accessibilityLabel="Simpan State ke AsyncStorage"
+                    >
+                      <Text style={styles.persistPrimaryBtnText}>💾 Simpan State ke AsyncStorage</Text>
+                    </Pressable>
+                    <View style={styles.persistenceSecondaryRow}>
+                      <Pressable
+                        style={[
+                          styles.persistSecondaryBtn,
+                          isDarkPreview && styles.persistSecondaryBtnDark,
+                        ]}
+                        onPress={handleRehydrateCheck}
+                      >
+                        <Text
+                          style={[
+                            styles.persistSecondaryBtnText,
+                            isDarkPreview && styles.textLight,
+                          ]}
+                        >
+                          🔄 Muat Ulang (Rehydrate)
+                        </Text>
+                      </Pressable>
+                      <Pressable
+                        style={styles.persistDangerBtn}
+                        onPress={handleClearPersisted}
+                      >
+                        <Text style={styles.persistDangerBtnText}>🗑️ Hapus Simpanan</Text>
+                      </Pressable>
+                    </View>
+                  </View>
+                )}
+              </View>
             </View>
 
             {/* =============================================================== */}
-            {/* TOMBOL NAVIGASI CEPAT UNTUK VERIFIKASI DEMO TASK 01             */}
+            {/* TOMBOL NAVIGASI CEPAT UNTUK VERIFIKASI DEMO TASK 01 & TASK 02   */}
             {/* =============================================================== */}
             <View style={[styles.card, isDarkPreview && styles.cardDark]}>
               <Text style={[styles.sectionTitle, isDarkPreview && styles.textLight]}>
-                Verifikasi Sinkronisasi Lintas Halaman
+                Verifikasi Sinkronisasi & Pemulihan
               </Text>
               <View style={styles.quickNavRow}>
                 <Pressable
@@ -451,7 +658,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    gap: 8,
+    flexWrap: 'wrap',
+    gap: 6,
     marginBottom: 14,
   },
   taskBadge: {
@@ -466,16 +674,34 @@ const styles = StyleSheet.create({
     color: '#0369A1',
     letterSpacing: 0.4,
   },
+  persistBadge: {
+    backgroundColor: '#FEF3C7',
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 99,
+  },
+  persistBadgeText: {
+    fontSize: 9.5,
+    fontWeight: '800',
+    color: '#92400E',
+    letterSpacing: 0.4,
+  },
   statusPill: {
     backgroundColor: '#DCFCE7',
     paddingHorizontal: 9,
     paddingVertical: 4,
     borderRadius: 99,
   },
+  statusPillNeutral: {
+    backgroundColor: '#E2E8F0',
+  },
   statusPillText: {
     fontSize: 9.5,
     fontWeight: '800',
     color: '#15803D',
+  },
+  statusPillTextNeutral: {
+    color: '#475569',
   },
   accountRow: {
     flexDirection: 'row',
@@ -614,6 +840,36 @@ const styles = StyleSheet.create({
   themeOptionTextSelected: {
     color: '#FFFFFF',
   },
+  chipWrapRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginBottom: 14,
+  },
+  filterChipBtn: {
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: 99,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    backgroundColor: '#F8FAFC',
+  },
+  filterChipBtnDark: {
+    backgroundColor: '#0F172A',
+    borderColor: '#475569',
+  },
+  filterChipBtnSelected: {
+    backgroundColor: '#0284C7',
+    borderColor: '#0284C7',
+  },
+  filterChipText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#334155',
+  },
+  filterChipTextSelected: {
+    color: '#FFFFFF',
+  },
   switchRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -628,12 +884,98 @@ const styles = StyleSheet.create({
   switchTitle: {
     fontSize: 13.5,
     fontWeight: '700',
-    color: '#0F172A',
+    color: '#0F2850',
   },
   switchSub: {
     fontSize: 11.5,
     color: '#64748B',
     marginTop: 2,
+  },
+  persistencePanel: {
+    marginTop: 14,
+    padding: 12,
+    borderRadius: 14,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    gap: 6,
+  },
+  persistencePanelDark: {
+    backgroundColor: '#0F172A',
+    borderColor: '#334155',
+  },
+  persistencePanelTitle: {
+    fontSize: 12.5,
+    fontWeight: '800',
+    color: '#0F2850',
+  },
+  persistencePanelMeta: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    color: '#334155',
+  },
+  persistencePanelHint: {
+    fontSize: 11,
+    color: '#64748B',
+    lineHeight: 16.5,
+    marginBottom: 4,
+  },
+  busyRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 8,
+  },
+  persistenceBtnCol: {
+    gap: 8,
+    marginTop: 2,
+  },
+  persistPrimaryBtn: {
+    backgroundColor: '#0284C7',
+    borderRadius: 11,
+    paddingVertical: 11,
+    alignItems: 'center',
+  },
+  persistPrimaryBtnText: {
+    color: '#FFFFFF',
+    fontSize: 12.5,
+    fontWeight: '800',
+  },
+  persistenceSecondaryRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  persistSecondaryBtn: {
+    flex: 1,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 10,
+    paddingVertical: 9,
+    alignItems: 'center',
+  },
+  persistSecondaryBtnDark: {
+    backgroundColor: '#1E293B',
+    borderColor: '#475569',
+  },
+  persistSecondaryBtnText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: '#0F2850',
+  },
+  persistDangerBtn: {
+    flex: 1,
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    backgroundColor: '#FEF2F2',
+    borderRadius: 10,
+    paddingVertical: 9,
+    alignItems: 'center',
+  },
+  persistDangerBtnText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: '#DC2626',
   },
   quickNavRow: {
     flexDirection: 'row',

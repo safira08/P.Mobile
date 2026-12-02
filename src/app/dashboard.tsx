@@ -15,6 +15,9 @@
  *            - Sinkronisasi data profil pengguna (nama, NIM, jurusan, semester, foto)
  *              secara real-time antara Beranda (Home), Profil, dan Pengaturan (Settings).
  *            - Modal Edit Profil di Tab Profil untuk menguji perubahan global state.
+ * [WEEK 12 - TASK 02] : Implement Persistence (AsyncStorage):
+ *            - Memulihkan profil pengguna, tema (Terang/Gelap), status notifikasi,
+ *              dan filter kesulitan catatan default setelah aplikasi dimulai ulang.
  * =========================================================================
  */
 
@@ -561,16 +564,21 @@ function formatRupiah(amount: number): string {
 export default function DashboardScreen() {
   const router = useRouter();
   const { tab } = useLocalSearchParams<{ tab?: string }>();
-  // [WEEK 11 - TASK 01] Membaca & mengubah Global State pengguna dari AuthContext
+  // [WEEK 11 - TASK 01 & WEEK 12 - TASK 02] Global State + AsyncStorage Persistence
   const {
     user,
     isLoggedIn,
     preferences,
     lastProfileUpdatedAt,
+    hydrationStatus,
+    hasPersistedData,
+    lastPersistedAt,
     logout,
     updateProfilePhoto,
     updateUserProfile,
+    updatePreferences,
   } = useAuth();
+  const isDarkTheme = preferences.theme === 'Gelap';
   const [isProfileMediaPickerVisible, setIsProfileMediaPickerVisible] = useState(false);
 
   // [WEEK 11 - TASK 01] State lokal untuk modal form Edit Profil (local UI state)
@@ -592,7 +600,7 @@ export default function DashboardScreen() {
   const globalDisplayJurusan = user?.jurusan || 'S1 Informatika';
   const globalDisplaySemester = user?.semester || 'Semester 5';
   const globalDisplayEmail = user?.email || '-';
-  const globalAvatarUri = user?.profileImageUri || profileAvatarUri;
+  const globalAvatarUri = user ? (user.profileImageUri ?? null) : profileAvatarUri;
 
   // [WEEK 11 - TASK 01] Handler membuka & menyimpan perubahan profil ke Global State
   const handleOpenEditProfileModal = () => {
@@ -621,8 +629,8 @@ export default function DashboardScreen() {
     setIsEditProfileModalVisible(false);
 
     Alert.alert(
-      'Profil Tersinkronisasi (Global State)',
-      `Nama profil diubah menjadi "${trimmedNama}".\n\nBuka tab Beranda (Home) atau halaman Pengaturan (Settings) untuk melihat data yang sama tampil secara otomatis.`
+      'Profil Tersinkronisasi & Disimpan ✓',
+      `Nama profil diubah menjadi "${trimmedNama}".\n\nPerubahan otomatis sinkron ke Beranda & Pengaturan serta disimpan di AsyncStorage agar tetap pulih saat aplikasi dibuka kembali.`
     );
   };
 
@@ -814,14 +822,10 @@ export default function DashboardScreen() {
   /// Fungsi Logout: hapus token & session, lalu redirect ke login
   const handleLogout = async () => {
     try {
-      // Hapus JWT Token & data sesi dari penyimpanan lokal
-      await AsyncStorage.removeItem('user_token');
-      await AsyncStorage.removeItem('user_nim');
-      await AsyncStorage.removeItem('user_nama');
-      await AsyncStorage.removeItem('profile_avatar_uri');
-
+      setStoredNim('');
+      setStoredNama('');
       setProfileAvatarUri(null);
-      logout(); // Memanggil fungsi dari AuthContext jika ada
+      logout(); // Membersihkan sesi di AuthContext & AsyncStorage (preferensi UI tetap dipertahankan)
       router.replace('/login');
     } catch (err) {
       console.error('Gagal saat logout:', err);
@@ -998,9 +1002,16 @@ export default function DashboardScreen() {
   const [berandaError, setBerandaError] = useState<string | null>(null);
 
   // Filter di Beranda & Cari MK
+  // Temporary State (tidak disimpan di AsyncStorage — reset saat restart)
   const [searchQuery, setSearchQuery] = useState('');
   const [courseSearchQuery, setCourseSearchQuery] = useState('');
-  const [difficultyFilter, setDifficultyFilter] = useState<'semua' | DifficultyLevel>('semua');
+  // Persistent Preference (langsung membaca & memperbarui Global State + AsyncStorage)
+  const difficultyFilter = preferences.defaultDifficultyFilter;
+
+  const handleSelectDifficultyFilter = (nextFilter: 'semua' | DifficultyLevel) => {
+    // Simpan pilihan filter ke Global State & AsyncStorage agar bertahan setelah restart
+    updatePreferences({ defaultDifficultyFilter: nextFilter });
+  };
 
   // =========================================================================
   // GET API BERANDA: Ambil daftar materi dari API
@@ -1208,8 +1219,8 @@ export default function DashboardScreen() {
 
     return (
       <View style={styles.tabContentContainer}>
-        {/* 1. Header Profil (Sesuai Gambar + Edit Profil Global State Week 11 Task 01) */}
-        <View style={styles.profileHeroCard}>
+        {/* 1. Header Profil (Global State Task 01 + AsyncStorage Persistence Task 02) */}
+        <View style={[styles.profileHeroCard, isDarkTheme && styles.darkSurfaceCard]}>
           <View style={styles.profileHeroRow}>
             <Pressable onPress={() => setIsProfileMediaPickerVisible(true)}>
               <View style={styles.avatarContainer}>
@@ -1221,11 +1232,11 @@ export default function DashboardScreen() {
             </Pressable>
             <View style={styles.profileTextCol}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginBottom: 2 }}>
-                <Text style={styles.profileName}>{displayName}</Text>
+                <Text style={[styles.profileName, isDarkTheme && styles.darkTextPrimary]}>{displayName}</Text>
                 <VerifiedCheckIcon size={14} color="#3B82F6" />
               </View>
-              <Text style={styles.profileNim}>NIM: {displayNim}</Text>
-              <Text style={styles.profileMajor}>{displayJurusan} • {displaySemester}</Text>
+              <Text style={[styles.profileNim, isDarkTheme && styles.darkTextSecondary]}>NIM: {displayNim}</Text>
+              <Text style={[styles.profileMajor, isDarkTheme && styles.darkTextSecondary]}>{displayJurusan} • {displaySemester}</Text>
               <View style={styles.profileActionButtonsRow}>
                 {/* [WEEK 11 - TASK 01] Tombol Edit Profil untuk mengubah Global State */}
                 <Pressable
@@ -1243,11 +1254,17 @@ export default function DashboardScreen() {
             </View>
           </View>
 
-          {/* [WEEK 11 - TASK 01] Banner informasi sinkronisasi Global State */}
-          <View style={styles.globalStateSyncBanner}>
+          {/* [TASK 01 + TASK 02] Banner status Global State & AsyncStorage Persistence */}
+          <View style={[styles.globalStateSyncBanner, isDarkTheme && styles.darkDividerTop]}>
             <View style={styles.globalStateSyncDot} />
-            <Text style={styles.globalStateSyncText}>
-              Global State Aktif{lastProfileUpdatedAt ? ` • Diperbarui ${lastProfileUpdatedAt}` : ' • Sinkron dengan Beranda & Pengaturan'}
+            <Text style={[styles.globalStateSyncText, isDarkTheme && styles.darkTextSecondary]}>
+              {hydrationStatus === 'restored'
+                ? `AsyncStorage Dipulihkan${lastPersistedAt ? ` • Tersimpan ${lastPersistedAt}` : ''}`
+                : hasPersistedData && lastPersistedAt
+                  ? `Tersimpan di AsyncStorage (${lastPersistedAt})`
+                  : lastProfileUpdatedAt
+                    ? `Global State Diperbarui ${lastProfileUpdatedAt}`
+                    : 'Global State & AsyncStorage Aktif • Sinkron lintas halaman'}
             </Text>
           </View>
         </View>
@@ -1443,9 +1460,9 @@ export default function DashboardScreen() {
           <Text style={styles.todoProfileArrow}>›</Text>
         </Pressable>
 
-        {/* [WEEK 11 - TASK 01] Navigasi ke Halaman Pengaturan (Settings) yang membaca Global State */}
+        {/* [TASK 01 + TASK 02] Navigasi ke Halaman Pengaturan (Global State + Persistence) */}
         <Pressable
-          style={styles.settingsProfileCard}
+          style={[styles.settingsProfileCard, isDarkTheme && styles.darkSurfaceCard]}
           onPress={() => router.push('/settings')}
           accessibilityRole="button"
           accessibilityLabel="Buka Halaman Pengaturan"
@@ -1454,9 +1471,11 @@ export default function DashboardScreen() {
             <Text style={styles.settingsProfileIcon}>⚙️</Text>
           </View>
           <View style={styles.historyTextCol}>
-            <Text style={styles.historyTitle}>Pengaturan (Settings)</Text>
-            <Text style={styles.historySub}>
-              Akun {displayName} • Tema {preferences.theme}
+            <Text style={[styles.historyTitle, isDarkTheme && styles.darkTextPrimary]}>
+              Pengaturan (Settings)
+            </Text>
+            <Text style={[styles.historySub, isDarkTheme && styles.darkTextSecondary]}>
+              {displayName} • Tema {preferences.theme} • Notif {preferences.notificationsEnabled ? 'Aktif' : 'Off'}
             </Text>
           </View>
           <Text style={styles.todoProfileArrow}>›</Text>
@@ -1531,11 +1550,11 @@ export default function DashboardScreen() {
     return (
       <View style={styles.tabContentContainer}>
         {/* ========================================================================= */}
-        {/* [WEEK 11 - TASK 01] KARTU SAPAAN & AKUN GLOBAL STATE DI BERANDA (HOME)    */}
-        {/* Membaca sumber data tunggal dari AuthContext agar konsisten dengan        */}
-        {/* halaman Profil dan Pengaturan (Settings).                                 */}
+        {/* [TASK 01 + TASK 02] KARTU SAPAAN GLOBAL STATE & PERSISTENCE DI BERANDA    */}
+        {/* Membaca sumber data tunggal dari AuthContext yang dipulihkan dari         */}
+        {/* AsyncStorage agar konsisten dengan Profil dan Pengaturan (Settings).      */}
         {/* ========================================================================= */}
-        <View style={styles.homeUserCard}>
+        <View style={[styles.homeUserCard, isDarkTheme && styles.darkSurfaceCard]}>
           <View style={styles.homeUserTopRow}>
             <Pressable
               style={styles.homeUserIdentityRow}
@@ -1546,20 +1565,33 @@ export default function DashboardScreen() {
               <StudentVectorAvatar size={46} imageUri={globalAvatarUri} />
               <View style={styles.homeUserTextCol}>
                 <View style={styles.homeUserGreetingRow}>
-                  <Text style={styles.homeUserGreeting} numberOfLines={1}>
+                  <Text
+                    style={[styles.homeUserGreeting, isDarkTheme && styles.darkTextPrimary]}
+                    numberOfLines={1}
+                  >
                     Halo, {globalDisplayName}!
                   </Text>
                   <View style={styles.homeStatusBadge}>
                     <Text style={styles.homeStatusBadgeText}>
-                      {isLoggedIn ? 'AKUN AKTIF' : 'TAMU'}
+                      {hydrationStatus === 'restored'
+                        ? 'DIPULIHKAN'
+                        : isLoggedIn
+                          ? 'AKUN AKTIF'
+                          : 'TAMU'}
                     </Text>
                   </View>
                 </View>
-                <Text style={styles.homeUserMeta} numberOfLines={1}>
+                <Text
+                  style={[styles.homeUserMeta, isDarkTheme && styles.darkTextSecondary]}
+                  numberOfLines={1}
+                >
                   {globalDisplayJurusan} • {globalDisplaySemester}
                 </Text>
-                <Text style={styles.homeUserNim} numberOfLines={1}>
-                  NIM: {globalDisplayNim} • Tema: {preferences.theme}
+                <Text
+                  style={[styles.homeUserNim, isDarkTheme && styles.darkTextSecondary]}
+                  numberOfLines={1}
+                >
+                  Tema: {preferences.theme} • Notif: {preferences.notificationsEnabled ? 'Aktif' : 'Off'} • Filter: {difficultyFilter}
                 </Text>
               </View>
             </Pressable>
@@ -1625,12 +1657,14 @@ export default function DashboardScreen() {
           />
         </View>
 
-        {/* Filter Tingkat Kesulitan Berbayar */}
-        <Text style={styles.filterSectionTitle}>Filter Biaya & Tingkat Kesulitan:</Text>
+        {/* Filter Tingkat Kesulitan Berbayar (Disimpan ke AsyncStorage — Task 02) */}
+        <Text style={[styles.filterSectionTitle, isDarkTheme && styles.darkTextSecondary]}>
+          Filter Biaya & Tingkat Kesulitan (Tersimpan Otomatis):
+        </Text>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterScroll}>
           <Pressable
             style={[styles.filterChip, difficultyFilter === 'semua' && styles.filterChipActive]}
-            onPress={() => setDifficultyFilter('semua')}
+            onPress={() => handleSelectDifficultyFilter('semua')}
           >
             <Text style={[styles.filterChipText, difficultyFilter === 'semua' && styles.filterChipTextActive]}>
               Semua Materi
@@ -1639,7 +1673,7 @@ export default function DashboardScreen() {
 
           <Pressable
             style={[styles.filterChip, difficultyFilter === 'dasar' && styles.filterChipActive]}
-            onPress={() => setDifficultyFilter('dasar')}
+            onPress={() => handleSelectDifficultyFilter('dasar')}
           >
             <Text style={[styles.filterChipText, difficultyFilter === 'dasar' && styles.filterChipTextActive]}>
               Dasar (Rp10.000 - Termurah)
@@ -1648,7 +1682,7 @@ export default function DashboardScreen() {
 
           <Pressable
             style={[styles.filterChip, difficultyFilter === 'menengah' && styles.filterChipActive]}
-            onPress={() => setDifficultyFilter('menengah')}
+            onPress={() => handleSelectDifficultyFilter('menengah')}
           >
             <Text style={[styles.filterChipText, difficultyFilter === 'menengah' && styles.filterChipTextActive]}>
               Menengah (Rp15.000)
@@ -1657,7 +1691,7 @@ export default function DashboardScreen() {
 
           <Pressable
             style={[styles.filterChip, difficultyFilter === 'sulit' && styles.filterChipActive]}
-            onPress={() => setDifficultyFilter('sulit')}
+            onPress={() => handleSelectDifficultyFilter('sulit')}
           >
             <Text style={[styles.filterChipText, difficultyFilter === 'sulit' && styles.filterChipTextActive]}>
               Sulit (Rp25.000)
@@ -1666,7 +1700,7 @@ export default function DashboardScreen() {
 
           <Pressable
             style={[styles.filterChip, difficultyFilter === 'eksklusif' && styles.filterChipActive]}
-            onPress={() => setDifficultyFilter('eksklusif')}
+            onPress={() => handleSelectDifficultyFilter('eksklusif')}
           >
             <Text style={[styles.filterChipText, difficultyFilter === 'eksklusif' && styles.filterChipTextActive]}>
               Eksklusif (Rp35.000)
@@ -1864,18 +1898,23 @@ export default function DashboardScreen() {
   };
 
   return (
-    <View style={styles.outerContainer}>
-      <View style={styles.screenWrapper}>
-        <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
+    <View style={[styles.outerContainer, isDarkTheme && styles.darkOuterContainer]}>
+      <View style={[styles.screenWrapper, isDarkTheme && styles.darkScreenWrapper]}>
+        <SafeAreaView
+          style={[styles.safeArea, isDarkTheme && styles.darkSafeArea]}
+          edges={['top', 'left', 'right']}
+        >
           {/* ========================================================================= */}
           {/* HEADER PERSIS DENGAN GAMBAR SCREENSHOT USER */}
           {/* SIMAK Document Logo + SIMAK Text | Bell Icon with Dot | Student Avatar */}
           {/* ========================================================================= */}
-          <View style={styles.headerRow}>
+          <View style={[styles.headerRow, isDarkTheme && styles.darkHeaderRow]}>
             {/* Sisi Kiri: Logo SIMAK */}
             <Pressable style={styles.headerBrandRow} onPress={() => setActiveTab('profil')}>
               <SimakMiniIcon />
-              <Text style={styles.headerSimakText}>SIMAK</Text>
+              <Text style={[styles.headerSimakText, isDarkTheme && styles.darkTextPrimary]}>
+                SIMAK
+              </Text>
             </Pressable>
 
             {/* Sisi Kanan: Bell Notif & Avatar Stylized Mahasiswa (Bukan foto orang) */}
@@ -1914,8 +1953,8 @@ export default function DashboardScreen() {
                   );
                 }}
               >
-                <BellIcon size={22} color="#0F2850" />
-                <View style={styles.bellOrangeDot} />
+                <BellIcon size={22} color={isDarkTheme ? '#F8FAFC' : '#0F2850'} />
+                {preferences.notificationsEnabled && <View style={styles.bellOrangeDot} />}
               </Pressable>
 
               <Pressable onPress={() => setActiveTab('profil')}>
@@ -1961,7 +2000,7 @@ export default function DashboardScreen() {
           {/* 4. Bookmark (Bookmark Ribbon) */}
           {/* 5. Profil (User Profile) */}
           {/* ========================================================================= */}
-          <View style={styles.bottomNavContainer}>
+          <View style={[styles.bottomNavContainer, isDarkTheme && styles.darkBottomNavContainer]}>
             {/* Tab 1: Beranda */}
             <Pressable
             style={styles.navItem}
@@ -1971,8 +2010,26 @@ export default function DashboardScreen() {
               }
             }}
           >
-              <HomeNavIcon size={22} color={activeTab === 'beranda' ? '#0F2850' : '#64748B'} />
-              <Text style={[styles.navLabel, activeTab === 'beranda' && styles.navLabelActive]}>
+              <HomeNavIcon
+                size={22}
+                color={
+                  activeTab === 'beranda'
+                    ? isDarkTheme
+                      ? '#38BDF8'
+                      : '#0F2850'
+                    : isDarkTheme
+                      ? '#94A3B8'
+                      : '#64748B'
+                }
+              />
+              <Text
+                style={[
+                  styles.navLabel,
+                  isDarkTheme && styles.darkTextSecondary,
+                  activeTab === 'beranda' &&
+                    (isDarkTheme ? styles.darkNavLabelActive : styles.navLabelActive),
+                ]}
+              >
                 Beranda
               </Text>
             </Pressable>
@@ -1986,8 +2043,26 @@ export default function DashboardScreen() {
                 }
               }}
             >
-              <GraduationCapNavIcon size={22} color={activeTab === 'carimk' ? '#0F2850' : '#64748B'} />
-              <Text style={[styles.navLabel, activeTab === 'carimk' && styles.navLabelActive]}>
+              <GraduationCapNavIcon
+                size={22}
+                color={
+                  activeTab === 'carimk'
+                    ? isDarkTheme
+                      ? '#38BDF8'
+                      : '#0F2850'
+                    : isDarkTheme
+                      ? '#94A3B8'
+                      : '#64748B'
+                }
+              />
+              <Text
+                style={[
+                  styles.navLabel,
+                  isDarkTheme && styles.darkTextSecondary,
+                  activeTab === 'carimk' &&
+                    (isDarkTheme ? styles.darkNavLabelActive : styles.navLabelActive),
+                ]}
+              >
                 Cari/MK
               </Text>
             </Pressable>
@@ -2006,7 +2081,15 @@ export default function DashboardScreen() {
                   <Path d="M12 5V19M5 12H19" stroke="#FFFFFF" strokeWidth="2.8" strokeLinecap="round" />
                 </Svg>
               </View>
-              <Text style={[styles.navLabel, styles.navLabelUnggah]}>Unggah</Text>
+              <Text
+                style={[
+                  styles.navLabel,
+                  styles.navLabelUnggah,
+                  isDarkTheme && styles.darkTextPrimary,
+                ]}
+              >
+                Unggah
+              </Text>
             </Pressable>
 
             {/* Tab 4: Bookmark */}
@@ -2018,8 +2101,26 @@ export default function DashboardScreen() {
                 }
               }}
             >
-              <BookmarkNavIcon size={20} color={activeTab === 'bookmark' ? '#0F2850' : '#64748B'} />
-              <Text style={[styles.navLabel, activeTab === 'bookmark' && styles.navLabelActive]}>
+              <BookmarkNavIcon
+                size={20}
+                color={
+                  activeTab === 'bookmark'
+                    ? isDarkTheme
+                      ? '#38BDF8'
+                      : '#0F2850'
+                    : isDarkTheme
+                      ? '#94A3B8'
+                      : '#64748B'
+                }
+              />
+              <Text
+                style={[
+                  styles.navLabel,
+                  isDarkTheme && styles.darkTextSecondary,
+                  activeTab === 'bookmark' &&
+                    (isDarkTheme ? styles.darkNavLabelActive : styles.navLabelActive),
+                ]}
+              >
                 Bookmark
               </Text>
             </Pressable>
@@ -2033,8 +2134,26 @@ export default function DashboardScreen() {
                 }
               }}
             >
-              <ProfileNavIcon size={22} color={activeTab === 'profil' ? '#0F2850' : '#64748B'} />
-              <Text style={[styles.navLabel, activeTab === 'profil' && styles.navLabelActive]}>
+              <ProfileNavIcon
+                size={22}
+                color={
+                  activeTab === 'profil'
+                    ? isDarkTheme
+                      ? '#38BDF8'
+                      : '#0F2850'
+                    : isDarkTheme
+                      ? '#94A3B8'
+                      : '#64748B'
+                }
+              />
+              <Text
+                style={[
+                  styles.navLabel,
+                  isDarkTheme && styles.darkTextSecondary,
+                  activeTab === 'profil' &&
+                    (isDarkTheme ? styles.darkNavLabelActive : styles.navLabelActive),
+                ]}
+              >
                 Profil
               </Text>
             </Pressable>
@@ -4650,5 +4769,43 @@ const styles = StyleSheet.create({
     fontSize: 13.5,
     color: '#0F172A',
     backgroundColor: '#F8FAFC',
+  },
+
+  // =========================================================================
+  // [WEEK 12 - TASK 02] STYLES: DARK THEME REHYDRATION (ASYNCSTORAGE)
+  // =========================================================================
+  darkOuterContainer: {
+    backgroundColor: '#0B1324',
+  },
+  darkScreenWrapper: {
+    backgroundColor: '#0F172A',
+  },
+  darkSafeArea: {
+    backgroundColor: '#0F172A',
+  },
+  darkHeaderRow: {
+    backgroundColor: '#1E293B',
+    borderBottomColor: '#334155',
+  },
+  darkBottomNavContainer: {
+    backgroundColor: '#1E293B',
+    borderTopColor: '#334155',
+  },
+  darkSurfaceCard: {
+    backgroundColor: '#1E293B',
+    borderColor: '#334155',
+  },
+  darkDividerTop: {
+    borderTopColor: '#334155',
+  },
+  darkTextPrimary: {
+    color: '#F8FAFC',
+  },
+  darkTextSecondary: {
+    color: '#94A3B8',
+  },
+  darkNavLabelActive: {
+    color: '#38BDF8',
+    fontWeight: '700',
   },
 });

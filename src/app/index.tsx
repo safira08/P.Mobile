@@ -1,8 +1,9 @@
 import { useRouter } from "expo-router";
-import { useEffect } from "react";
+import { useCallback, useEffect } from "react";
 import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import Svg, { Defs, Path, RadialGradient, Rect, Stop } from "react-native-svg";
+import { useAuth } from "../context/AuthContext";
 
 const PROGRESS_BAR_WIDTH = 220;
 
@@ -67,20 +68,33 @@ function DocumentLogoIcon() {
 
 export default function SplashScreenView() {
   const router = useRouter();
+  // [WEEK 12 - TASK 02] Tunggu Hydration AsyncStorage selesai sebelum navigasi
+  const { isHydrated, hasActiveSession, hydrationStatus } = useAuth();
+
+  const navigateNext = useCallback(() => {
+    if (!isHydrated) return;
+    // Jika sesi login masih aktif saat aplikasi dibuka kembali, langsung pulihkan ke Dashboard
+    router.replace(hasActiveSession ? "/dashboard" : "/login");
+  }, [hasActiveSession, isHydrated, router]);
 
   useEffect(() => {
-    // Otomatis berpindah ke halaman Login setelah splash screen selesai (~2.8 detik)
+    if (!isHydrated) return;
+
+    // Otomatis berpindah setelah splash screen & hydration selesai (~2.2 detik)
     const timer = setTimeout(() => {
-      router.replace("/login");
-    }, 2800);
+      navigateNext();
+    }, 2200);
     return () => clearTimeout(timer);
-  }, [router]);
+  }, [isHydrated, navigateNext]);
+
+  const statusLabel = !isHydrated
+    ? "MEMULIHKAN DATA & PREFERENSI (HYDRATION)..."
+    : hydrationStatus === "restored"
+      ? "STATE ASYNCSTORAGE DIPULIHKAN • MEMBUKA SIMAK..."
+      : "MENYIAPKAN RIBUAN CATATAN KULIAH...";
 
   return (
-    <Pressable
-      style={styles.outerContainer}
-      onPress={() => router.replace("/login")}
-    >
+    <Pressable style={styles.outerContainer} onPress={navigateNext}>
       <View style={styles.screenWrapper}>
         {/* Ambient warm glow di sisi kanan bawah sesuai gambar */}
         <View style={StyleSheet.absoluteFill} pointerEvents="none">
@@ -159,12 +173,10 @@ export default function SplashScreenView() {
               <View style={styles.progressFill} />
             </View>
 
-            {/* Status Loading */}
+            {/* Status Loading / Hydration */}
             <View style={styles.statusRow}>
               <View style={styles.statusDot} />
-              <Text style={styles.statusText}>
-                MENYIAPKAN RIBUAN CATATAN KULIAH...
-              </Text>
+              <Text style={styles.statusText}>{statusLabel}</Text>
             </View>
 
             {/* Keamanan & Verifikasi */}

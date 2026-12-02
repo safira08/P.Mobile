@@ -28,7 +28,13 @@ import {
   View,
 } from 'react-native';
 import Svg, { Circle, Line, Path } from 'react-native-svg';
-import { AuthProvider } from '../context/AuthContext';
+import { AuthProvider, useAuth } from '../context/AuthContext';
+
+// [WEEK 12 - TASK 02] StatusBar sinkron dengan preferensi tema hasil rehydration AsyncStorage
+function PersistedStatusBar() {
+  const { preferences } = useAuth();
+  return <StatusBar style={preferences.theme === 'Gelap' ? 'light' : 'dark'} />;
+}
 
 try {
   SplashScreen.preventAutoHideAsync();
@@ -171,7 +177,7 @@ export default function RootLayout() {
   return (
     <AuthProvider>
       <ThemeProvider value={DefaultTheme}>
-        <StatusBar style="dark" />
+        <PersistedStatusBar />
         <View style={styles.appShell}>
           <Stack screenOptions={{ headerShown: false }}>
             <Stack.Screen name="index" options={{ headerShown: false }} />

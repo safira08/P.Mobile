@@ -1,6 +1,7 @@
 /**
  * =========================================================================
  * [WEEK 11 - TASK 01] : IMPLEMENT GLOBAL STATE (CONTEXT API)
+ * [WEEK 12 - TASK 02] : IMPLEMENT STATE PERSISTENCE (ASYNCSTORAGE)
  * =========================================================================
  * Sumber state tunggal (Single Source of Truth) untuk data pengguna dan
  * preferensi aplikasi yang dibagikan lintas halaman:
@@ -8,17 +9,39 @@
  * - Profile / Profil (src/app/dashboard.tsx)
  * - Settings / Pengaturan (src/app/settings.tsx)
  *
- * Alur uji sinkronisasi Task 01:
- * Ubah nama atau profil pada halaman Profile / Settings -> Global State
- * diperbarui -> halaman Home, Profile, dan Settings otomatis menampilkan
- * data pengguna yang sama secara konsisten.
+ * Alur Task 02 (State Persistence — AsyncStorage):
+ * 1. Hydration saat aplikasi dimulai (useEffect di AuthProvider) memuat data
+ *    profil non-sensitif & preferensi dari AsyncStorage.
+ * 2. Rehydration memulihkan nilai Global State & UI (nama profil, tema
+ *    Terang/Gelap, status notifikasi, dan filter kesulitan catatan default).
+ * 3. Setiap pembaruan profil / preferensi otomatis disimpan ke AsyncStorage,
+ *    serta tersedia aksi Simpan Manual, Muat Ulang (Rehydrate), dan Hapus Simpanan.
  * =========================================================================
  */
 
-import React, { createContext, ReactNode, useContext, useRef, useState } from 'react';
+import React, {
+  createContext,
+  ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
+import {
+  clearAllPersistedState,
+  clearSessionOnLogout,
+  HydratedAppState,
+  hydratePersistedState,
+  PersistedDifficultyFilter,
+  PersistedThemePreference,
+  saveAllPersistedState,
+  savePersistedPreferences,
+  savePersistedUserProfile,
+} from '../utils/statePersistence';
 
 // ==========================================
-// TIPE DATA GLOBAL STATE (WEEK 11 - TASK 01)
+// TIPE DATA GLOBAL STATE (TASK 01 & TASK 02)
 // ==========================================
 export interface UserData {
   nama: string;
@@ -34,18 +57,23 @@ export type UpdateUserProfilePayload = Partial<
   Pick<UserData, 'nama' | 'jurusan' | 'semester' | 'email' | 'profileImageUri'>
 >;
 
-// [WEEK 11 - TASK 01] Preferensi global aplikasi (siap dihubungkan ke AsyncStorage di Task 02)
-export type AppThemePreference = 'Terang' | 'Gelap';
+// [WEEK 12 - TASK 02] Preferensi global aplikasi yang dipertahankan di AsyncStorage
+export type AppThemePreference = PersistedThemePreference;
+export type DifficultyFilterPreference = PersistedDifficultyFilter;
 
 export interface UserPreferences {
   theme: AppThemePreference;
   notificationsEnabled: boolean;
+  defaultDifficultyFilter: DifficultyFilterPreference;
 }
 
 export const DEFAULT_USER_PREFERENCES: UserPreferences = {
   theme: 'Terang',
   notificationsEnabled: true,
+  defaultDifficultyFilter: 'semua',
 };
+
+export type HydrationStatus = 'loading' | 'restored' | 'default';
 
 // Data yang disimpan di "database" in-memory (per sesi)
 interface StoredAccount {
@@ -74,11 +102,20 @@ interface AuthContextType {
   // [WEEK 11 - TASK 01] Global State preferensi & aksi pembaruan profil lintas halaman
   preferences: UserPreferences;
   lastProfileUpdatedAt: string | null;
+  // [WEEK 12 - TASK 02] Status & aksi State Persistence (AsyncStorage)
+  isHydrated: boolean;
+  hydrationStatus: HydrationStatus;
+  hasPersistedData: boolean;
+  hasActiveSession: boolean;
+  lastPersistedAt: string | null;
   login: (nim: string, password: string) => LoginResult;
   logout: () => void;
   updateProfilePhoto: (uri: string) => void;
   updateUserProfile: (updates: UpdateUserProfilePayload) => void;
   updatePreferences: (updates: Partial<UserPreferences>) => void;
+  persistStateNow: () => Promise<boolean>;
+  rehydrateFromStorage: () => Promise<boolean>;
+  clearPersistedState: () => Promise<void>;
   register: (params: {
     nim: string;
     nama: string;
@@ -171,7 +208,7 @@ function deriveJurusanFromNim(nim: string): string {
 }
 
 // ==========================================
-// CONTEXT (WEEK 11 - TASK 01: GLOBAL STATE)
+// CONTEXT (GLOBAL STATE + ASYNCSTORAGE PERSISTENCE)
 // ==========================================
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
@@ -179,9 +216,33 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // Set default user langsung ke safira (S1 Informatika, Semester 5)
   const [user, setUser] = useState<UserData | null>(DEFAULT_USER);
 
-  // [WEEK 11 - TASK 01] State global preferensi & penanda waktu pembaruan profil
+  // [WEEK 11 - TASK 01 & WEEK 12 - TASK 02] State global preferensi & penanda sinkronisasi
   const [preferences, setPreferences] = useState<UserPreferences>(DEFAULT_USER_PREFERENCES);
   const [lastProfileUpdatedAt, setLastProfileUpdatedAt] = useState<string | null>(null);
+
+  // [WEEK 12 - TASK 02] Status Hydration & Rehydration AsyncStorage
+  const [isHydrated, setIsHydrated] = useState<boolean>(false);
+  const [hydrationStatus, setHydrationStatus] = useState<HydrationStatus>('loading');
+  const [hasPersistedData, setHasPersistedData] = useState<boolean>(false);
+  const [hasActiveSession, setHasActiveSession] = useState<boolean>(false);
+  const [lastPersistedAt, setLastPersistedAt] = useState<string | null>(null);
+
+  // Ref selalu menyimpan snapshot terbaru untuk persistStateNow tanpa stale closure
+  const latestUserRef = useRef<UserData | null>(user);
+  const latestPreferencesRef = useRef<UserPreferences>(preferences);
+  const latestProfileUpdatedAtRef = useRef<string | null>(lastProfileUpdatedAt);
+
+  useEffect(() => {
+    latestUserRef.current = user;
+  }, [user]);
+
+  useEffect(() => {
+    latestPreferencesRef.current = preferences;
+  }, [preferences]);
+
+  useEffect(() => {
+    latestProfileUpdatedAtRef.current = lastProfileUpdatedAt;
+  }, [lastProfileUpdatedAt]);
 
   // Database akun in-memory (sudah pre-seed akun safira)
   const accountsDb = useRef<StoredAccount[]>([
@@ -194,6 +255,85 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       email: 'safira@webmail.umm.ac.id',
     },
   ]);
+
+  // Helper internal: sinkronkan profil yang dipulihkan ke daftar akun in-memory
+  const syncProfileToAccountsDb = useCallback((profile: UserData) => {
+    accountsDb.current = accountsDb.current.map((account) =>
+      account.nim === profile.nim
+        ? {
+            ...account,
+            nama: profile.nama,
+            jurusan: profile.jurusan,
+            semester: profile.semester,
+            email: profile.email,
+            profileImageUri: profile.profileImageUri,
+          }
+        : account
+    );
+  }, []);
+
+  // ── [WEEK 12 - TASK 02] HYDRATION & REHYDRATION DARI ASYNCSTORAGE ──
+  const applyHydratedState = useCallback(
+    (hydrated: HydratedAppState) => {
+      if (hydrated.preferences) {
+        setPreferences(hydrated.preferences);
+        latestPreferencesRef.current = hydrated.preferences;
+      }
+
+      if (hydrated.profile) {
+        setUser(hydrated.profile);
+        latestUserRef.current = hydrated.profile;
+        syncProfileToAccountsDb(hydrated.profile);
+      }
+
+      if (hydrated.lastProfileUpdatedAt) {
+        setLastProfileUpdatedAt(hydrated.lastProfileUpdatedAt);
+        latestProfileUpdatedAtRef.current = hydrated.lastProfileUpdatedAt;
+      }
+
+      setLastPersistedAt(hydrated.lastPersistedAt);
+      setHasPersistedData(hydrated.hasPersistedData);
+      setHasActiveSession(hydrated.hasActiveSession);
+      setHydrationStatus(hydrated.hasPersistedData ? 'restored' : 'default');
+      setIsHydrated(true);
+    },
+    [syncProfileToAccountsDb]
+  );
+
+  const rehydrateFromStorage = useCallback(async (): Promise<boolean> => {
+    try {
+      const hydrated = await hydratePersistedState();
+      applyHydratedState(hydrated);
+      return hydrated.hasPersistedData;
+    } catch (error) {
+      console.warn('[StatePersistence] Gagal memuat data dari AsyncStorage:', error);
+      setHydrationStatus('default');
+      setIsHydrated(true);
+      return false;
+    }
+  }, [applyHydratedState]);
+
+  // Jalankan Hydration otomatis saat aplikasi pertama kali dimulai
+  useEffect(() => {
+    let cancelled = false;
+    hydratePersistedState()
+      .then((hydrated) => {
+        if (!cancelled) {
+          applyHydratedState(hydrated);
+        }
+      })
+      .catch((error) => {
+        if (!cancelled) {
+          console.warn('[StatePersistence] Gagal memuat data dari AsyncStorage:', error);
+          setHydrationStatus('default');
+          setIsHydrated(true);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [applyHydratedState]);
 
   // ── Register ──────────────────────────────────────────────────────
   const register = ({
@@ -248,6 +388,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
 
     setUser(userData);
+    latestUserRef.current = userData;
+    setHasActiveSession(true);
+
+    // [WEEK 12 - TASK 02] Pertahankan profil non-sensitif pengguna di AsyncStorage
+    savePersistedUserProfile(userData, latestProfileUpdatedAtRef.current)
+      .then((savedAt) => {
+        setLastPersistedAt(savedAt);
+        setHasPersistedData(true);
+      })
+      .catch((err) => {
+        console.warn('[StatePersistence] Gagal menyimpan profil saat login:', err);
+      });
 
     return { success: true, user: userData };
   };
@@ -255,38 +407,46 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // ── Logout ────────────────────────────────────────────────────────
   const logout = () => {
     setUser(null);
+    latestUserRef.current = null;
+    setHasActiveSession(false);
+
+    // Hapus kunci sesi login; preferensi UI non-sensitif (tema/notifikasi) tetap aman
+    clearSessionOnLogout().catch((err) => {
+      console.warn('[StatePersistence] Gagal membersihkan sesi saat logout:', err);
+    });
   };
 
-  // ── [WEEK 11 - TASK 01] Update Profil Global (Single Source of Truth) ──
-  // Digunakan di Profile & Settings; perubahan langsung tersinkron ke Home, Profile, dan Settings.
+  // ── [WEEK 11 - TASK 01 & WEEK 12 - TASK 02] Update Profil Global + AsyncStorage ──
+  // Digunakan di Profile & Settings; perubahan langsung tersinkron & tersimpan permanen.
   const updateUserProfile = (updates: UpdateUserProfilePayload) => {
-    if (!user) {
+    const currentUser = latestUserRef.current;
+    if (!currentUser) {
       return;
     }
 
     const nextNama =
       typeof updates.nama === 'string' && updates.nama.trim().length > 0
         ? updates.nama.trim()
-        : user.nama;
+        : currentUser.nama;
     const nextJurusan =
       typeof updates.jurusan === 'string' && updates.jurusan.trim().length > 0
         ? updates.jurusan.trim()
-        : user.jurusan;
+        : currentUser.jurusan;
     const nextSemester =
       typeof updates.semester === 'string' && updates.semester.trim().length > 0
         ? updates.semester.trim()
-        : user.semester;
+        : currentUser.semester;
     const nextEmail =
       typeof updates.email === 'string' && updates.email.trim().length > 0
         ? updates.email.trim().toLowerCase()
-        : user.email;
+        : currentUser.email;
     const nextProfileImageUri =
       updates.profileImageUri !== undefined
         ? updates.profileImageUri
-        : user.profileImageUri;
+        : currentUser.profileImageUri;
 
     const updatedUser: UserData = {
-      ...user,
+      ...currentUser,
       nama: nextNama,
       jurusan: nextJurusan,
       semester: nextSemester,
@@ -294,42 +454,94 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       profileImageUri: nextProfileImageUri,
     };
 
+    const updatedTimestamp = new Date().toLocaleTimeString('id-ID', {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
+
     setUser(updatedUser);
+    latestUserRef.current = updatedUser;
+    syncProfileToAccountsDb(updatedUser);
+    setLastProfileUpdatedAt(updatedTimestamp);
+    latestProfileUpdatedAtRef.current = updatedTimestamp;
 
-    accountsDb.current = accountsDb.current.map((account) =>
-      account.nim === user.nim
-        ? {
-            ...account,
-            nama: updatedUser.nama,
-            jurusan: updatedUser.jurusan,
-            semester: updatedUser.semester,
-            email: updatedUser.email,
-            profileImageUri: updatedUser.profileImageUri,
-          }
-        : account
-    );
-
-    setLastProfileUpdatedAt(
-      new Date().toLocaleTimeString('id-ID', {
-        hour: '2-digit',
-        minute: '2-digit',
-        second: '2-digit',
+    // [WEEK 12 - TASK 02] Simpan profil terbaru ke AsyncStorage agar pulih setelah restart
+    savePersistedUserProfile(updatedUser, updatedTimestamp)
+      .then((savedAt) => {
+        setLastPersistedAt(savedAt);
+        setHasPersistedData(true);
       })
-    );
+      .catch((err) => {
+        console.warn('[StatePersistence] Gagal menyimpan perubahan profil:', err);
+      });
   };
 
   const updateProfilePhoto = (uri: string) => {
     updateUserProfile({ profileImageUri: uri });
   };
 
-  // ── [WEEK 11 - TASK 01] Update Preferensi Global ──────────────────
-  // Dibagikan ke Settings & layar lain (siap untuk Task 02 AsyncStorage Persistence).
+  // ── [WEEK 11 - TASK 01 & WEEK 12 - TASK 02] Update Preferensi Global + AsyncStorage ──
   const updatePreferences = (updates: Partial<UserPreferences>) => {
-    setPreferences((prev) => ({
-      ...prev,
+    const nextPreferences: UserPreferences = {
+      ...latestPreferencesRef.current,
       ...updates,
-    }));
+    };
+
+    setPreferences(nextPreferences);
+    latestPreferencesRef.current = nextPreferences;
+
+    // [WEEK 12 - TASK 02] Simpan preferensi (tema, notifikasi, filter) ke AsyncStorage
+    savePersistedPreferences(nextPreferences)
+      .then((savedAt) => {
+        setLastPersistedAt(savedAt);
+        setHasPersistedData(true);
+      })
+      .catch((err) => {
+        console.warn('[StatePersistence] Gagal menyimpan preferensi:', err);
+      });
   };
+
+  // ── [WEEK 12 - TASK 02] Simpan eksplisit seluruh persistent state ke AsyncStorage ──
+  const persistStateNow = useCallback(async (): Promise<boolean> => {
+    try {
+      const savedAt = await saveAllPersistedState(
+        latestUserRef.current,
+        latestPreferencesRef.current,
+        latestProfileUpdatedAtRef.current
+      );
+      setLastPersistedAt(savedAt);
+      setHasPersistedData(true);
+      return true;
+    } catch (error) {
+      console.warn('[StatePersistence] Gagal menyimpan state secara manual:', error);
+      return false;
+    }
+  }, []);
+
+  // ── [WEEK 12 - TASK 02] Hapus simpanan AsyncStorage & kembalikan nilai default ──
+  const clearPersistedState = useCallback(async (): Promise<void> => {
+    try {
+      await clearAllPersistedState();
+
+      setPreferences(DEFAULT_USER_PREFERENCES);
+      latestPreferencesRef.current = DEFAULT_USER_PREFERENCES;
+
+      if (latestUserRef.current && latestUserRef.current.nim === DEFAULT_USER.nim) {
+        setUser(DEFAULT_USER);
+        latestUserRef.current = DEFAULT_USER;
+        syncProfileToAccountsDb(DEFAULT_USER);
+      }
+
+      setLastProfileUpdatedAt(null);
+      latestProfileUpdatedAtRef.current = null;
+      setLastPersistedAt(null);
+      setHasPersistedData(false);
+      setHydrationStatus('default');
+    } catch (error) {
+      console.warn('[StatePersistence] Gagal menghapus simpanan AsyncStorage:', error);
+    }
+  }, [syncProfileToAccountsDb]);
 
   return (
     <AuthContext.Provider
@@ -337,11 +549,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         user,
         preferences,
         lastProfileUpdatedAt,
+        isHydrated,
+        hydrationStatus,
+        hasPersistedData,
+        hasActiveSession,
+        lastPersistedAt,
         login,
         logout,
         updateProfilePhoto,
         updateUserProfile,
         updatePreferences,
+        persistStateNow,
+        rehydrateFromStorage,
+        clearPersistedState,
         register,
         isLoggedIn: user !== null,
       }}
@@ -352,7 +572,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 }
 
 // ==========================================
-// HOOKS (WEEK 11 - TASK 01)
+// HOOKS (WEEK 11 - TASK 01 & WEEK 12 - TASK 02)
 // ==========================================
 export function useAuth(): AuthContextType {
   const context = useContext(AuthContext);
