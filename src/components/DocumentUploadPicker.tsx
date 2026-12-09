@@ -1,6 +1,8 @@
+import { Image as ExpoImage } from 'expo-image';
 import React, { useState } from 'react';
-import { Image, Modal, Pressable, StyleSheet, Text, View, Platform } from 'react-native';
+import { Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
+import { OPTIMIZED_IMAGE_CACHE_POLICY } from '../utils/imageOptimizer';
 
 export interface DocumentUploadFile {
   uri: string;
@@ -66,7 +68,13 @@ export default function DocumentUploadPicker({
 
       <Pressable style={styles.fileCard} onPress={openUploadOptions} disabled={isUploading}>
         {isImage && file.uri ? (
-          <Image source={{ uri: file.uri }} style={styles.previewImage} resizeMode="cover" />
+          <ExpoImage
+            source={{ uri: file.uri }}
+            style={styles.previewImage}
+            contentFit="cover"
+            cachePolicy={OPTIMIZED_IMAGE_CACHE_POLICY}
+            transition={150}
+          />
         ) : (
           <PdfFileIcon size={32} />
         )}

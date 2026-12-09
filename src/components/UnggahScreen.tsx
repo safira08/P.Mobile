@@ -40,6 +40,11 @@ import {
   showMediaPickerError,
   takePhotoWithCamera,
 } from '../utils/mediaPicker';
+import {
+  compressWebImageFile,
+  formatBytes,
+  IMAGE_PRESETS,
+} from '../utils/imageOptimizer';
 import { sendUploadSuccessNotification } from '../utils/notificationService';
 
 // ==========================================
@@ -452,19 +457,34 @@ export default function UnggahScreen({
     setFile(nextFile);
   };
 
-  const buildWebFilePayload = (pickedFile: File): UploadFilePayload => {
+  const buildWebFilePayload = async (pickedFile: File): Promise<UploadFilePayload> => {
     const fileName = pickedFile.name || `dokumen-simak-${Date.now()}.jpg`;
     const mimeType = pickedFile.type || 'image/jpeg';
-    const fileSize = pickedFile.size ?? 0;
-    const sizeLabel = fileSize >= 1024 * 1024
-      ? `${(fileSize / (1024 * 1024)).toFixed(2)} MB`
-      : `${Math.round(fileSize / 1024)} KB`;
+
+    if (mimeType.startsWith('image/')) {
+      const compressed = await compressWebImageFile(pickedFile, 'detail');
+      if (compressed) {
+        const savedInfo =
+          compressed.savingsPct > 0
+            ? `${formatBytes(compressed.compressedBytes)} (-${compressed.savingsPct}%)`
+            : formatBytes(compressed.compressedBytes);
+        return {
+          uri: compressed.uri,
+          name: fileName.replace(/\.(png|webp)$/i, '.jpg'),
+          type: 'image/jpeg',
+          size: savedInfo,
+          isImage: true,
+          rawFile: compressed.blob,
+        };
+      }
+    }
 
     return {
       uri: URL.createObjectURL(pickedFile),
       name: fileName,
       type: mimeType,
-      size: sizeLabel,
+      size: formatBytes(pickedFile.size ?? 0),
+      isImage: mimeType.startsWith('image/'),
       rawFile: pickedFile,
     };
   };
@@ -483,13 +503,13 @@ export default function UnggahScreen({
       input.setAttribute('capture', 'environment');
     }
 
-    input.onchange = (event: any) => {
+    input.onchange = async (event: any) => {
       const pickedFile: File | undefined = event.target?.files?.[0];
       if (!pickedFile) {
         return;
       }
 
-      const nextFile = buildWebFilePayload(pickedFile);
+      const nextFile = await buildWebFilePayload(pickedFile);
       updateSelectedFile(nextFile);
       input.value = '';
     };
@@ -566,9 +586,9 @@ export default function UnggahScreen({
 
     try {
       const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ImagePicker.MediaTypeOptions.Images,
+        mediaTypes: ['images'],
         allowsEditing: true,
-        quality: 0.8,
+        quality: IMAGE_PRESETS.detail.quality,
         aspect: [4, 3],
       });
 
@@ -593,9 +613,9 @@ export default function UnggahScreen({
     try {
       const result = await ImagePicker.launchCameraAsync({
         allowsEditing: true,
-        quality: 0.8,
+        quality: IMAGE_PRESETS.detail.quality,
         aspect: [4, 3],
-        mediaTypes: ImagePicker.MediaTypeOptions.Images,
+        mediaTypes: ['images'],
       });
 
       if (!result.canceled && result.assets?.[0]) {

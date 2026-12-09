@@ -13,11 +13,11 @@ import { useCallback, useEffect, useState } from "react";
 import {
     ActivityIndicator,
     Alert,
+    FlatList,
     Keyboard,
     Platform,
     Pressable,
     RefreshControl,
-    ScrollView,
     StyleSheet,
     Text,
     TextInput,
@@ -39,6 +39,7 @@ interface TodoItem {
 }
 
 const API_BASE_URL = "https://jsonplaceholder.typicode.com";
+const TODO_PAGE_SIZE = 6;
 const COURSE_NAMES = [
     "Pemrograman Mobile",
     "Struktur Data & Algoritma",
@@ -143,6 +144,7 @@ export default function TodoListScreen() {
     const [refreshing, setRefreshing] = useState<boolean>(false);
     const [inputText, setInputText] = useState<string>("");
     const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+    const [visibleCount, setVisibleCount] = useState<number>(TODO_PAGE_SIZE);
 
     // ----------------------------------------------------
     // FITUR 01 & 02: TAMPILKAN DATA API (GET) & LOADING
@@ -435,19 +437,38 @@ export default function TodoListScreen() {
                                     </Text>
                                 </View>
                             ) : (
-                                <ScrollView
+                                <FlatList
+                                    data={todos.slice(0, visibleCount)}
+                                    keyExtractor={(item) => String(item.id)}
                                     style={styles.scrollList}
                                     contentContainerStyle={styles.scrollContent}
                                     showsVerticalScrollIndicator={false}
+                                    initialNumToRender={TODO_PAGE_SIZE}
+                                    maxToRenderPerBatch={TODO_PAGE_SIZE}
+                                    windowSize={5}
+                                    removeClippedSubviews={Platform.OS !== "web"}
+                                    onEndReached={() => {
+                                        if (visibleCount < todos.length) {
+                                            setVisibleCount((prev) =>
+                                                Math.min(
+                                                    prev + TODO_PAGE_SIZE,
+                                                    todos.length,
+                                                ),
+                                            );
+                                        }
+                                    }}
+                                    onEndReachedThreshold={0.4}
                                     refreshControl={
                                         <RefreshControl
                                             refreshing={refreshing}
-                                            onRefresh={() => fetchTodos(true)}
+                                            onRefresh={() => {
+                                                setVisibleCount(TODO_PAGE_SIZE);
+                                                fetchTodos(true);
+                                            }}
                                             colors={["#0284C7", "#F97316"]}
                                         />
                                     }
-                                >
-                                    {todos.length === 0 ? (
+                                    ListEmptyComponent={
                                         <View style={styles.emptyContainer}>
                                             <Text style={styles.emptyTitle}>
                                                 Belum Ada Tugas
@@ -457,76 +478,92 @@ export default function TodoListScreen() {
                                                 tekan tombol refresh.
                                             </Text>
                                         </View>
-                                    ) : (
-                                        todos.map((todo) => {
-                                            return (
+                                    }
+                                    ListFooterComponent={
+                                        visibleCount < todos.length ? (
+                                            <Pressable
+                                                style={styles.loadMoreTodoBtn}
+                                                onPress={() =>
+                                                    setVisibleCount((prev) =>
+                                                        Math.min(
+                                                            prev + TODO_PAGE_SIZE,
+                                                            todos.length,
+                                                        ),
+                                                    )
+                                                }
+                                            >
+                                                <Text
+                                                    style={
+                                                        styles.loadMoreTodoBtnText
+                                                    }
+                                                >
+                                                    Muat Lebih Banyak (
+                                                    {todos.length -
+                                                        visibleCount}{" "}
+                                                    tersisa)
+                                                </Text>
+                                            </Pressable>
+                                        ) : null
+                                    }
+                                    renderItem={({ item: todo }) => (
+                                        <View
+                                            style={[
+                                                styles.todoCard,
+                                                todo.completed &&
+                                                    styles.todoCardCompleted,
+                                            ]}
+                                        >
+                                            {/* FITUR 04: CENTANG TUGAS (TOGGLE PATCH) */}
+                                            <Pressable
+                                                style={styles.todoCheckArea}
+                                                onPress={() =>
+                                                    handleToggleTodo(todo)
+                                                }
+                                            >
                                                 <View
-                                                    key={todo.id}
                                                     style={[
-                                                        styles.todoCard,
+                                                        styles.checkbox,
                                                         todo.completed &&
-                                                            styles.todoCardCompleted,
+                                                            styles.checkboxChecked,
                                                     ]}
                                                 >
-                                                    {/* FITUR 04: CENTANG TUGAS (TOGGLE PATCH) */}
-                                                    <Pressable
-                                                        style={
-                                                            styles.todoCheckArea
-                                                        }
-                                                        onPress={() =>
-                                                            handleToggleTodo(
-                                                                todo,
-                                                            )
-                                                        }
-                                                    >
-                                                        <View
-                                                            style={[
-                                                                styles.checkbox,
-                                                                todo.completed &&
-                                                                    styles.checkboxChecked,
-                                                            ]}
-                                                        >
-                                                            {todo.completed && (
-                                                                <CheckmarkIcon
-                                                                    size={14}
-                                                                    color="#10B981"
-                                                                />
-                                                            )}
-                                                        </View>
-
-                                                        <Text
-                                                            style={[
-                                                                styles.todoTitle,
-                                                                todo.completed &&
-                                                                    styles.todoTitleCompleted,
-                                                            ]}
-                                                            numberOfLines={2}
-                                                        >
-                                                            {todo.title}
-                                                        </Text>
-                                                    </Pressable>
-
-                                                    {/* HAPUS TUGAS (TEMPAT SAMPAH) */}
-                                                    <Pressable
-                                                        style={styles.deleteBtn}
-                                                        onPress={() =>
-                                                            handleDeleteTodo(
-                                                                todo.id,
-                                                            )
-                                                        }
-                                                        hitSlop={8}
-                                                        accessibilityLabel="Hapus tugas"
-                                                    >
-                                                        <TrashIcon
-                                                            size={18}
-                                                            color="#0D9488"
+                                                    {todo.completed && (
+                                                        <CheckmarkIcon
+                                                            size={14}
+                                                            color="#10B981"
                                                         />
-                                                    </Pressable>
+                                                    )}
                                                 </View>
-                                            );
-                                        })
+
+                                                <Text
+                                                    style={[
+                                                        styles.todoTitle,
+                                                        todo.completed &&
+                                                            styles.todoTitleCompleted,
+                                                    ]}
+                                                    numberOfLines={2}
+                                                >
+                                                    {todo.title}
+                                                </Text>
+                                            </Pressable>
+
+                                            {/* HAPUS TUGAS (TEMPAT SAMPAH) */}
+                                            <Pressable
+                                                style={styles.deleteBtn}
+                                                onPress={() =>
+                                                    handleDeleteTodo(todo.id)
+                                                }
+                                                hitSlop={8}
+                                                accessibilityLabel="Hapus tugas"
+                                            >
+                                                <TrashIcon
+                                                    size={18}
+                                                    color="#0D9488"
+                                                />
+                                            </Pressable>
+                                        </View>
                                     )}
-                                </ScrollView>
+                                />
                             )}
                     </View>
                 </SafeAreaView>
@@ -730,6 +767,19 @@ const styles = StyleSheet.create({
         fontSize: 13,
         color: "#94A3B8",
         textAlign: "center",
+    },
+    loadMoreTodoBtn: {
+        alignSelf: "center",
+        marginTop: 8,
+        backgroundColor: "#0F2850",
+        paddingHorizontal: 16,
+        paddingVertical: 10,
+        borderRadius: 10,
+    },
+    loadMoreTodoBtnText: {
+        color: "#FFFFFF",
+        fontSize: 12.5,
+        fontWeight: "700",
     },
 
 });

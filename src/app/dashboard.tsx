@@ -28,12 +28,13 @@
 
 import NetInfo, { NetInfoState } from '@react-native-community/netinfo';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Image as ExpoImage } from 'expo-image';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
-  Image,
+  FlatList,
   Modal,
   Platform,
   Pressable,
@@ -60,6 +61,13 @@ import {
   showMediaPickerError,
   takePhotoWithCamera,
 } from '../utils/mediaPicker';
+import {
+  compressWebImageFile,
+  getOptimizedImageUrl,
+  IMAGE_PRESETS,
+  OPTIMIZED_IMAGE_CACHE_POLICY,
+} from '../utils/imageOptimizer';
+import { markDashboardReady } from '../utils/performanceMonitor';
 import * as Location from 'expo-location';
 import {
   calculateHaversineDistance,
@@ -150,7 +158,13 @@ function StudentVectorAvatar({ size = 70, imageUri }: { size?: number; imageUri?
   if (imageUri) {
     return (
       <View style={{ width: size, height: size, borderRadius: size / 2, overflow: 'hidden', backgroundColor: '#E2E8F0' }}>
-        <Image source={{ uri: imageUri }} style={{ width: size, height: size }} resizeMode="cover" />
+        <ExpoImage
+          source={{ uri: imageUri }}
+          style={{ width: size, height: size }}
+          contentFit="cover"
+          cachePolicy={OPTIMIZED_IMAGE_CACHE_POLICY}
+          transition={150}
+        />
       </View>
     );
   }
@@ -556,11 +570,189 @@ const INITIAL_NOTES: NoteItem[] = [
     color: '#7C3AED',
     purchased: false,
     bookmarked: false,
-    imageUrl: 'https://images.unsplash.com/photo-1532012197267-da84d127e765?w=800&q=80',
+    imageUrl: 'https://images.unsplash.com/photo-1532012197267-da84d127e765?w=720&q=75',
     fileName: 'Master_CheatSheet_AI_CNN.pdf',
     fileType: 'image/jpeg',
   },
+  {
+    id: 'note-6',
+    title: 'Ringkasan Rekayasa Perangkat Lunak: SDLC, Agile Scrum & Diagram UML',
+    description:
+      'Panduan lengkap penyusunan SRS, Use Case, Sequence Diagram, Class Diagram, serta estimasi sprint untuk proyek perangkat lunak.',
+    course: 'Rekayasa Perangkat Lunak',
+    courseCode: 'SE-305',
+    semester: 'Semester 5',
+    pages: 30,
+    downloads: '415',
+    upvotes: 198,
+    author: 'safira',
+    authorNim: '202410370110233',
+    verified: true,
+    timeAgo: '5 hari lalu',
+    difficulty: 'dasar',
+    difficultyLabel: 'Tingkat Dasar',
+    price: 10000,
+    color: '#059669',
+    purchased: false,
+    bookmarked: false,
+    imageUrl: 'https://images.unsplash.com/photo-1516321318423-f06f85e504b3?w=720&q=75',
+    fileName: 'Ringkasan_RPL_UML_Agile.pdf',
+    fileType: 'image/jpeg',
+  },
+  {
+    id: 'note-7',
+    title: 'Catatan Praktikum Sistem Operasi: Scheduling CPU, Deadlock & Virtual Memory',
+    description:
+      'Simulasi algoritma Round Robin, SJF, Banker Algorithm, serta perhitungan page fault pada manajemen memori modern.',
+    course: 'Sistem Operasi',
+    courseCode: 'CS-206',
+    semester: 'Semester 4',
+    pages: 38,
+    downloads: '690',
+    upvotes: 287,
+    author: 'martin',
+    authorNim: '2206812390',
+    verified: true,
+    timeAgo: '1 minggu lalu',
+    difficulty: 'sulit',
+    difficultyLabel: 'Tingkat Sulit',
+    price: 25000,
+    color: '#D97706',
+    purchased: false,
+    bookmarked: false,
+    imageUrl: 'https://images.unsplash.com/photo-1518770660439-4636190af475?w=720&q=75',
+    fileName: 'Sistem_Operasi_Memory_Scheduling.pdf',
+    fileType: 'image/jpeg',
+  },
+  {
+    id: 'note-8',
+    title: 'Panduan Pemrograman Web Modern: REST API, React Hooks & Autentikasi JWT',
+    description:
+      'Rangkuman arsitektur client-server, konsumsi API asynchronous, manajemen state frontend, dan pengamanan endpoint token.',
+    course: 'Pemrograman Web',
+    courseCode: 'IF-301',
+    semester: 'Semester 5',
+    pages: 32,
+    downloads: '540',
+    upvotes: 241,
+    author: 'safira',
+    authorNim: '202410370110233',
+    verified: true,
+    timeAgo: '2 minggu lalu',
+    difficulty: 'menengah',
+    difficultyLabel: 'Tingkat Menengah',
+    price: 15000,
+    color: '#0284C7',
+    purchased: false,
+    bookmarked: false,
+    imageUrl: 'https://images.unsplash.com/photo-1461749280684-dccba630e2f6?w=720&q=75',
+    fileName: 'Pemrograman_Web_REST_JWT.pdf',
+    fileType: 'image/jpeg',
+  },
+  {
+    id: 'note-9',
+    title: 'Bank Soal & Pembahasan Matematika Diskrit: Graf, Relasi & Induksi',
+    description:
+      'Kumpulan soal UTS/UAS disertai pembuktian langkah demi langkah untuk himpunan, fungsi, pohon merentang minimum, dan logika.',
+    course: 'Matematika Diskrit',
+    courseCode: 'MT-102',
+    semester: 'Semester 2',
+    pages: 26,
+    downloads: '810',
+    upvotes: 315,
+    author: 'martin',
+    authorNim: '2206812390',
+    verified: true,
+    timeAgo: '3 minggu lalu',
+    difficulty: 'dasar',
+    difficultyLabel: 'Tingkat Dasar',
+    price: 10000,
+    color: '#059669',
+    purchased: false,
+    bookmarked: false,
+    imageUrl: 'https://images.unsplash.com/photo-1509228468518-180dd4864904?w=720&q=75',
+    fileName: 'Matematika_Diskrit_Graf_Logika.pdf',
+    fileType: 'image/jpeg',
+  },
+  {
+    id: 'note-10',
+    title: 'Modul Keamanan Jaringan & Kriptografi: AES, RSA, TLS & OWASP Top 10',
+    description:
+      'Ringkasan protokol enkripsi simetris dan asimetris, digital signature, serta mitigasi celah keamanan aplikasi mobile dan web.',
+    course: 'Keamanan Informasi',
+    courseCode: 'IF-405',
+    semester: 'Semester 6',
+    pages: 44,
+    downloads: '920',
+    upvotes: 428,
+    author: 'martin',
+    authorNim: '2206812390',
+    verified: true,
+    timeAgo: '1 bulan lalu',
+    difficulty: 'eksklusif',
+    difficultyLabel: 'Tingkat Eksklusif',
+    price: 35000,
+    color: '#7C3AED',
+    purchased: false,
+    bookmarked: false,
+    imageUrl: 'https://images.unsplash.com/photo-1555066931-4365d14bab8c?w=720&q=75',
+    fileName: 'Keamanan_Jaringan_OWASP.pdf',
+    fileType: 'image/jpeg',
+  },
+  {
+    id: 'note-11',
+    title: 'Catatan Optimasi Performa Mobile: Profiling FPS, FlatList & Memory Cleanup',
+    description:
+      'Panduan praktis mengukur FPS/CPU/RAM di React Native, mengurangi re-render, kompresi gambar, serta pencegahan memory leak.',
+    course: 'Pemrograman Mobile',
+    courseCode: 'CS-302',
+    semester: 'Semester 5',
+    pages: 22,
+    downloads: '615',
+    upvotes: 295,
+    author: 'safira',
+    authorNim: '202410370110233',
+    verified: true,
+    timeAgo: '1 hari lalu',
+    difficulty: 'menengah',
+    difficultyLabel: 'Tingkat Menengah',
+    price: 15000,
+    color: '#0284C7',
+    purchased: false,
+    bookmarked: false,
+    imageUrl: 'https://images.unsplash.com/photo-1512941937669-90a1b58e7e9c?w=720&q=75',
+    fileName: 'Optimasi_Performa_React_Native.pdf',
+    fileType: 'image/jpeg',
+  },
+  {
+    id: 'note-12',
+    title: 'Kompendium Cloud Computing & Containerization: Docker, Kubernetes & CI/CD',
+    description:
+      'Catatan arsitektur microservices, Dockerfile multi-stage, deployment pipeline otomatis, dan monitoring resource produksi.',
+    course: 'Komputasi Awan',
+    courseCode: 'IF-408',
+    semester: 'Semester 6',
+    pages: 40,
+    downloads: '730',
+    upvotes: 354,
+    author: 'martin',
+    authorNim: '2206812390',
+    verified: true,
+    timeAgo: '2 minggu lalu',
+    difficulty: 'sulit',
+    difficultyLabel: 'Tingkat Sulit',
+    price: 25000,
+    color: '#D97706',
+    purchased: false,
+    bookmarked: false,
+    imageUrl: 'https://images.unsplash.com/photo-1451187580459-43490279c0fa?w=720&q=75',
+    fileName: 'Cloud_Docker_Kubernetes_CICD.pdf',
+    fileType: 'image/jpeg',
+  },
 ];
+
+// [WEEK 13 - SLIDE 9] Jumlah item per halaman untuk Pagination & Lazy Loading
+const BERANDA_PAGE_SIZE = 4;
 
 // Format Rupiah Indonesia
 function formatRupiah(amount: number): string {
@@ -876,7 +1068,8 @@ export default function DashboardScreen() {
         const pickedFile = event.target?.files?.[0];
         if (!pickedFile) return;
 
-        const objectUrl = URL.createObjectURL(pickedFile);
+        const compressed = await compressWebImageFile(pickedFile, 'avatar');
+        const objectUrl = compressed ? compressed.uri : URL.createObjectURL(pickedFile);
         setProfileAvatarUri(objectUrl);
         updateProfilePhoto(objectUrl);
         await AsyncStorage.setItem('profile_avatar_uri', objectUrl);
@@ -919,14 +1112,14 @@ export default function DashboardScreen() {
           ? await ImagePicker.launchCameraAsync({
               allowsEditing: true,
               aspect: [1, 1],
-              quality: 0.85,
-              mediaTypes: ImagePicker.MediaTypeOptions.Images,
+              quality: IMAGE_PRESETS.avatar.quality,
+              mediaTypes: ['images'],
             })
           : await ImagePicker.launchImageLibraryAsync({
               allowsEditing: true,
               aspect: [1, 1],
-              quality: 0.85,
-              mediaTypes: ImagePicker.MediaTypeOptions.Images,
+              quality: IMAGE_PRESETS.avatar.quality,
+              mediaTypes: ['images'],
             });
 
       if (!result.canceled && result.assets?.[0]?.uri) {
@@ -1001,8 +1194,14 @@ export default function DashboardScreen() {
     }
   }, [tab]);
 
-  // State Daftar Catatan
+  // [WEEK 13 - TASK 01] Catat waktu startup saat Dashboard selesai mount
+  useEffect(() => {
+    markDashboardReady();
+  }, []);
+
+  // State Daftar Catatan & Pagination Beranda (Week 13 - Slide 9)
   const [notes, setNotes] = useState<NoteItem[]>(INITIAL_NOTES);
+  const [visibleNotesCount, setVisibleNotesCount] = useState<number>(BERANDA_PAGE_SIZE);
 
   // State Saldo Mahasiswa SIMAK Pay (bisa dipakai untuk beli unduhan materi)
   const [userBalance, setUserBalance] = useState<number>(65000);
@@ -1037,6 +1236,11 @@ export default function DashboardScreen() {
   const [courseSearchQuery, setCourseSearchQuery] = useState('');
   // Persistent Preference (langsung membaca & memperbarui Global State + AsyncStorage)
   const difficultyFilter = preferences.defaultDifficultyFilter;
+
+  // Reset pagination ke halaman pertama setiap kali kata pencarian atau filter berubah
+  useEffect(() => {
+    setVisibleNotesCount(BERANDA_PAGE_SIZE);
+  }, [searchQuery, difficultyFilter]);
 
   const handleSelectDifficultyFilter = (nextFilter: 'semua' | DifficultyLevel) => {
     // Simpan pilihan filter ke Global State & AsyncStorage agar bertahan setelah restart
@@ -1543,7 +1747,7 @@ export default function DashboardScreen() {
     // 1. Loading State: Tampilkan ActivityIndicator dan teks 'Memuat data...' saat loading === true
     if (berandaLoading) {
       return (
-        <View style={styles.stateCenterContainer}>
+        <View style={[styles.mainScrollView, styles.stateCenterContainer]}>
           <ActivityIndicator size="large" color="#0F2850" />
           <Text style={styles.loadingStateText}>Memuat data...</Text>
         </View>
@@ -1554,7 +1758,7 @@ export default function DashboardScreen() {
     if (berandaError) {
       const isOffline = berandaError.toLowerCase().includes('koneksi internet') || berandaError.toLowerCase().includes('network request failed') || berandaError.toLowerCase().includes('failed to fetch');
       return (
-        <View style={styles.stateCenterContainer}>
+        <View style={[styles.mainScrollView, styles.stateCenterContainer]}>
           <View style={[styles.errorIconBadge, isOffline ? styles.offlineBadgeBg : styles.errorBadgeBg]}>
             {isOffline ? (
               <OfflineWifiVectorIcon size={46} color="#DC2626" />
@@ -1579,8 +1783,17 @@ export default function DashboardScreen() {
       );
     }
 
-    return (
-      <View style={styles.tabContentContainer}>
+    const paginatedNotes = filteredNotes.slice(0, visibleNotesCount);
+    const hasMoreNotes = visibleNotesCount < filteredNotes.length;
+
+    const handleLoadMoreNotes = () => {
+      if (hasMoreNotes) {
+        setVisibleNotesCount((prev) => Math.min(prev + BERANDA_PAGE_SIZE, filteredNotes.length));
+      }
+    };
+
+    const renderBerandaHeader = () => (
+      <View style={styles.berandaListHeader}>
         {/* Wallet / Saldo Card Mahasiswa SIMAK */}
         <View style={styles.walletCard}>
           <View style={styles.walletLeftCol}>
@@ -1676,61 +1889,136 @@ export default function DashboardScreen() {
           </Pressable>
         </ScrollView>
 
-        {/* Daftar Materi Beranda */}
-        <View style={styles.feedWrapper}>
-          {filteredNotes.map((note) => {
-            const diffConfig = DIFFICULTY_CONFIG[note.difficulty];
-            return (
-              <View key={note.id} style={styles.noteItemCard}>
-                <View style={styles.noteCardTopRow}>
-                  <View style={styles.badgesGroup}>
-                    <View style={styles.codeBadge}>
-                      <Text style={styles.codeBadgeText}>{note.courseCode}</Text>
-                    </View>
-                    <View style={[styles.difficultyBadge, { backgroundColor: diffConfig.badgeBg }]}>
-                      <Text style={[styles.difficultyBadgeText, { color: diffConfig.color }]}>
-                        {diffConfig.label} • {formatRupiah(note.price)}
-                      </Text>
-                    </View>
-                  </View>
-                  <Text style={styles.timeAgoText}>{note.semester}</Text>
-                </View>
-
-                <Text style={styles.noteItemTitle}>{note.title}</Text>
-                <Text style={styles.noteItemDesc} numberOfLines={2}>
-                  {note.description}
-                </Text>
-
-                <View style={styles.noteCardBottomRow}>
-                  <Text style={styles.noteAuthorLabel}>Oleh: {note.author} ({note.pages} Halaman)</Text>
-
-                  <Pressable
-                    style={[
-                      styles.paidDownloadBtn,
-                      note.purchased ? styles.paidDownloadBtnPurchased : styles.paidDownloadBtnActive,
-                    ]}
-                    onPress={() => handleInitiateDownload(note)}
-                  >
-                    {note.purchased ? (
-                      <>
-                        <VerifiedCheckIcon size={13} color="#059669" />
-                        <Text style={styles.paidDownloadPurchasedText}>Unduh (Milik Anda)</Text>
-                      </>
-                    ) : (
-                      <>
-                        <LockIcon size={13} color="#FFFFFF" />
-                        <Text style={styles.paidDownloadText}>
-                          Beli & Unduh ({formatRupiah(note.price)})
-                        </Text>
-                      </>
-                    )}
-                  </Pressable>
-                </View>
-              </View>
-            );
-          })}
+        {/* [WEEK 13 - SLIDE 9] Indikator Pagination & Efficient List Rendering */}
+        <View style={styles.paginationSummaryRow}>
+          <Text style={[styles.paginationSummaryText, isDarkTheme && styles.darkTextSecondary]}>
+            Menampilkan {paginatedNotes.length} dari {filteredNotes.length} materi
+          </Text>
+          <View style={styles.paginationBadge}>
+            <Text style={styles.paginationBadgeText}>FlatList • Pagination</Text>
+          </View>
         </View>
       </View>
+    );
+
+    const renderBerandaNoteItem = ({ item: note }: { item: NoteItem }) => {
+      const diffConfig = DIFFICULTY_CONFIG[note.difficulty];
+      const rawImageSource = note.fileType?.startsWith('image/')
+        ? note.fileUri || note.imageUrl
+        : !note.fileUri
+          ? note.imageUrl
+          : undefined;
+      const thumbUri = getOptimizedImageUrl(rawImageSource, 'thumbnail');
+
+      return (
+        <View style={styles.noteItemCard}>
+          {thumbUri && (
+            <Pressable
+              style={styles.noteThumbContainer}
+              onPress={() => setViewingDocumentNote(note)}
+              accessibilityRole="button"
+              accessibilityLabel={`Lihat pratinjau ${note.title}`}
+            >
+              <ExpoImage
+                source={{ uri: thumbUri }}
+                style={styles.noteThumbImage}
+                contentFit="cover"
+                cachePolicy={OPTIMIZED_IMAGE_CACHE_POLICY}
+                transition={200}
+                recyclingKey={note.id}
+              />
+            </Pressable>
+          )}
+
+          <View style={styles.noteCardTopRow}>
+            <View style={styles.badgesGroup}>
+              <View style={styles.codeBadge}>
+                <Text style={styles.codeBadgeText}>{note.courseCode}</Text>
+              </View>
+              <View style={[styles.difficultyBadge, { backgroundColor: diffConfig.badgeBg }]}>
+                <Text style={[styles.difficultyBadgeText, { color: diffConfig.color }]}>
+                  {diffConfig.label} • {formatRupiah(note.price)}
+                </Text>
+              </View>
+            </View>
+            <Text style={styles.timeAgoText}>{note.semester}</Text>
+          </View>
+
+          <Text style={styles.noteItemTitle}>{note.title}</Text>
+          <Text style={styles.noteItemDesc} numberOfLines={2}>
+            {note.description}
+          </Text>
+
+          <View style={styles.noteCardBottomRow}>
+            <Text style={styles.noteAuthorLabel}>Oleh: {note.author} ({note.pages} Halaman)</Text>
+
+            <Pressable
+              style={[
+                styles.paidDownloadBtn,
+                note.purchased ? styles.paidDownloadBtnPurchased : styles.paidDownloadBtnActive,
+              ]}
+              onPress={() => handleInitiateDownload(note)}
+            >
+              {note.purchased ? (
+                <>
+                  <VerifiedCheckIcon size={13} color="#059669" />
+                  <Text style={styles.paidDownloadPurchasedText}>Unduh (Milik Anda)</Text>
+                </>
+              ) : (
+                <>
+                  <LockIcon size={13} color="#FFFFFF" />
+                  <Text style={styles.paidDownloadText}>
+                    Beli & Unduh ({formatRupiah(note.price)})
+                  </Text>
+                </>
+              )}
+            </Pressable>
+          </View>
+        </View>
+      );
+    };
+
+    return (
+      <FlatList
+        data={paginatedNotes}
+        keyExtractor={(item) => item.id}
+        renderItem={renderBerandaNoteItem}
+        ListHeaderComponent={renderBerandaHeader()}
+        ListEmptyComponent={
+          <View style={styles.emptyStateBox}>
+            <Text style={styles.emptyStateTitle}>Materi Tidak Ditemukan</Text>
+            <Text style={styles.emptyStateDesc}>
+              Ubah kata kunci pencarian atau pilih filter tingkat kesulitan lain.
+            </Text>
+          </View>
+        }
+        ListFooterComponent={
+          filteredNotes.length > 0 ? (
+            <View style={styles.paginationFooter}>
+              {hasMoreNotes ? (
+                <Pressable style={styles.loadMoreBtn} onPress={handleLoadMoreNotes}>
+                  <Text style={styles.loadMoreBtnText}>
+                    Muat Lebih Banyak ({filteredNotes.length - paginatedNotes.length} tersisa)
+                  </Text>
+                </Pressable>
+              ) : (
+                <Text style={[styles.paginationDoneText, isDarkTheme && styles.darkTextSecondary]}>
+                  Semua {filteredNotes.length} materi telah dimuat
+                </Text>
+              )}
+            </View>
+          ) : null
+        }
+        style={styles.mainScrollView}
+        contentContainerStyle={[styles.mainScrollContent, styles.berandaFlatListContent]}
+        showsVerticalScrollIndicator={false}
+        onEndReached={handleLoadMoreNotes}
+        onEndReachedThreshold={0.4}
+        initialNumToRender={BERANDA_PAGE_SIZE}
+        maxToRenderPerBatch={BERANDA_PAGE_SIZE}
+        windowSize={5}
+        removeClippedSubviews={Platform.OS !== 'web'}
+      />
     );
   };
 
@@ -1912,33 +2200,36 @@ export default function DashboardScreen() {
           </View>
 
           {/* ========================================================================= */}
-          {/* KONTEN UTAMA SESUAI TAB AKTIF (Scrollable) */}
+          {/* KONTEN UTAMA SESUAI TAB AKTIF (FlatList untuk Beranda, ScrollView lainnya) */}
           {/* ========================================================================= */}
-          <ScrollView
-            style={styles.mainScrollView}
-            contentContainerStyle={styles.mainScrollContent}
-            showsVerticalScrollIndicator={false}
-          >
-            {activeTab === 'profil' && renderProfileTab()}
-            {activeTab === 'beranda' && renderBerandaTab()}
-            {activeTab === 'carimk' && renderCariMKTab()}
-            {activeTab === 'unggah' && (
-              <UnggahScreen
-                onSuccess={(createdNote?: any) => {
-                  // Tambahkan catatan baru yang diunggah ke dalam daftar notes (global state)
-                  if (createdNote) {
-                    setNotes((prev) => {
-                      const alreadyExists = prev.some((n) => n.id === createdNote.id);
-                      if (alreadyExists) return prev;
-                      return [createdNote, ...prev];
-                    });
-                  }
-                  setActiveTab('profil');
-                }}
-              />
-            )}
-            {activeTab === 'bookmark' && renderBookmarkTab()}
-          </ScrollView>
+          {activeTab === 'beranda' ? (
+            renderBerandaTab()
+          ) : (
+            <ScrollView
+              style={styles.mainScrollView}
+              contentContainerStyle={styles.mainScrollContent}
+              showsVerticalScrollIndicator={false}
+            >
+              {activeTab === 'profil' && renderProfileTab()}
+              {activeTab === 'carimk' && renderCariMKTab()}
+              {activeTab === 'unggah' && (
+                <UnggahScreen
+                  onSuccess={(createdNote?: any) => {
+                    // Tambahkan catatan baru yang diunggah ke dalam daftar notes (global state)
+                    if (createdNote) {
+                      setNotes((prev) => {
+                        const alreadyExists = prev.some((n) => n.id === createdNote.id);
+                        if (alreadyExists) return prev;
+                        return [createdNote, ...prev];
+                      });
+                    }
+                    setActiveTab('profil');
+                  }}
+                />
+              )}
+              {activeTab === 'bookmark' && renderBookmarkTab()}
+            </ScrollView>
+          )}
 
           {/* ========================================================================= */}
           {/* BOTTOM NAVIGATION BAR PERSIS DENGAN GAMBAR SCREENSHOT */}
@@ -2414,13 +2705,20 @@ export default function DashboardScreen() {
                   </View>
                 </View>
 
-                {/* Tampilan Gambar Asli jika berupa Image URI atau Foto Dokumen */}
+                {/* Tampilan Gambar Asli (Lazy Loaded & Resized 720px via expo-image) */}
                 {viewingDocumentNote?.fileUri || viewingDocumentNote?.imageUrl ? (
                   <View style={styles.viewerImageFrame}>
-                    <Image
-                      source={{ uri: viewingDocumentNote.fileUri || viewingDocumentNote.imageUrl }}
+                    <ExpoImage
+                      source={{
+                        uri: getOptimizedImageUrl(
+                          viewingDocumentNote.fileUri || viewingDocumentNote.imageUrl,
+                          'detail'
+                        ),
+                      }}
                       style={styles.viewerMainImage}
-                      resizeMode="contain"
+                      contentFit="contain"
+                      cachePolicy={OPTIMIZED_IMAGE_CACHE_POLICY}
+                      transition={200}
                     />
                   </View>
                 ) : (
@@ -4755,5 +5053,72 @@ const styles = StyleSheet.create({
   darkNavLabelActive: {
     color: '#38BDF8',
     fontWeight: '700',
+  },
+
+  // =========================================================================
+  // [WEEK 13 - SLIDE 9] STYLES: FLATLIST, PAGINATION & IMAGE THUMBNAIL
+  // =========================================================================
+  berandaFlatListContent: {
+    paddingHorizontal: 16,
+    paddingTop: 16,
+  },
+  berandaListHeader: {
+    marginBottom: 8,
+  },
+  paginationSummaryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 4,
+    marginBottom: 8,
+  },
+  paginationSummaryText: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    color: '#64748B',
+  },
+  paginationBadge: {
+    backgroundColor: '#E0F2FE',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 99,
+  },
+  paginationBadgeText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#0369A1',
+  },
+  noteThumbContainer: {
+    width: '100%',
+    height: 118,
+    borderRadius: 12,
+    overflow: 'hidden',
+    backgroundColor: '#E2E8F0',
+    marginBottom: 10,
+  },
+  noteThumbImage: {
+    width: '100%',
+    height: '100%',
+  },
+  paginationFooter: {
+    paddingTop: 6,
+    paddingBottom: 16,
+    alignItems: 'center',
+  },
+  loadMoreBtn: {
+    backgroundColor: '#0F2850',
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+    borderRadius: 12,
+  },
+  loadMoreBtnText: {
+    color: '#FFFFFF',
+    fontSize: 12.5,
+    fontWeight: '800',
+  },
+  paginationDoneText: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    color: '#64748B',
   },
 });

@@ -21,12 +21,12 @@
  * =========================================================================
  */
 
+import { Image as ExpoImage } from 'expo-image';
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
-  Image,
   Platform,
   Pressable,
   ScrollView,
@@ -38,11 +38,13 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
+import PerformanceMonitorCard from '../components/PerformanceMonitorCard';
 import {
   AppThemePreference,
   DifficultyFilterPreference,
   useAuth,
 } from '../context/AuthContext';
+import { OPTIMIZED_IMAGE_CACHE_POLICY } from '../utils/imageOptimizer';
 
 const DIFFICULTY_OPTIONS: { value: DifficultyFilterPreference; label: string }[] = [
   { value: 'semua', label: 'Semua' },
@@ -246,7 +248,7 @@ export default function SettingsScreen() {
                 Pengaturan (Settings)
               </Text>
               <Text style={[styles.topBarSub, isDarkPreview && styles.textMutedDark]}>
-                Sprint 10 • Global State, Persistence & App Lifecycle
+                Sprint 10–11 • Global State, Persistence, Lifecycle & Performance
               </Text>
             </View>
           </View>
@@ -271,7 +273,13 @@ export default function SettingsScreen() {
 
               <View style={styles.accountRow}>
                 {user?.profileImageUri ? (
-                  <Image source={{ uri: user.profileImageUri }} style={styles.avatarImage} />
+                  <ExpoImage
+                    source={{ uri: user.profileImageUri }}
+                    style={styles.avatarImage}
+                    contentFit="cover"
+                    cachePolicy={OPTIMIZED_IMAGE_CACHE_POLICY}
+                    transition={150}
+                  />
                 ) : (
                   <View style={styles.avatarFallback}>
                     <Text style={styles.avatarFallbackText}>{initials || 'MH'}</Text>
@@ -637,6 +645,11 @@ export default function SettingsScreen() {
                 )}
               </View>
             </View>
+
+            {/* =============================================================== */}
+            {/* [WEEK 13 - TASK 01] PERFORMANCE MONITOR & CACHE OPTIMIZATION    */}
+            {/* =============================================================== */}
+            <PerformanceMonitorCard isDark={isDarkPreview} />
 
             {/* =============================================================== */}
             {/* TOMBOL NAVIGASI CEPAT UNTUK VERIFIKASI DEMO TASK 01 - TASK 03   */}

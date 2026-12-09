@@ -29,6 +29,7 @@ import {
 } from 'react-native';
 import Svg, { Circle, Line, Path } from 'react-native-svg';
 import { AuthProvider, useAuth } from '../context/AuthContext';
+import '../utils/performanceMonitor';
 
 // [WEEK 12 - TASK 02] StatusBar sinkron dengan preferensi tema hasil rehydration AsyncStorage
 function PersistedStatusBar() {
