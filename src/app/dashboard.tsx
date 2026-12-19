@@ -58,6 +58,7 @@ if (Platform.OS !== 'web') {
 import Svg, { Circle, Defs, Line, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
 import { useAuth } from '../context/AuthContext';
 import { useAppLifecycle } from '../hooks/useAppLifecycle';
+import { useResponsiveLayout } from '../hooks/useResponsiveLayout';
 import BerandaListHeader from '../components/BerandaListHeader';
 import BerandaNoteCard from '../components/BerandaNoteCard';
 import CourseDetailModal from '../components/CourseDetailModal';
@@ -794,6 +795,7 @@ function formatRupiah(amount: number): string {
 export default function DashboardScreen() {
   const router = useRouter();
   const { tab } = useLocalSearchParams<{ tab?: string }>();
+  const { contentMaxWidth, horizontalPadding } = useResponsiveLayout();
   // [WEEK 11 - TASK 01 & WEEK 12 - TASK 02] Global State + AsyncStorage Persistence
   const {
     user,
@@ -2102,7 +2104,11 @@ export default function DashboardScreen() {
           ) : undefined
         }
         style={styles.mainScrollView}
-        contentContainerStyle={[styles.mainScrollContent, styles.berandaFlatListContent]}
+        contentContainerStyle={[
+          styles.mainScrollContent,
+          styles.berandaFlatListContent,
+          { paddingHorizontal: horizontalPadding },
+        ]}
         showsVerticalScrollIndicator={false}
         onEndReached={handleLoadMoreNotes}
         onEndReachedThreshold={0.4}
@@ -2339,10 +2345,16 @@ export default function DashboardScreen() {
 
   return (
     <View style={[styles.outerContainer, isDarkTheme && styles.darkOuterContainer]}>
-      <View style={[styles.screenWrapper, isDarkTheme && styles.darkScreenWrapper]}>
+      <View
+        style={[
+          styles.screenWrapper,
+          { maxWidth: contentMaxWidth },
+          isDarkTheme && styles.darkScreenWrapper,
+        ]}
+      >
         <SafeAreaView
           style={[styles.safeArea, isDarkTheme && styles.darkSafeArea]}
-          edges={['top', 'left', 'right']}
+          edges={['top', 'bottom', 'left', 'right']}
         >
           {/* ========================================================================= */}
           {/* HEADER PERSIS DENGAN GAMBAR SCREENSHOT USER */}

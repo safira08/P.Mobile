@@ -11,7 +11,6 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
-  Dimensions,
   Linking,
   Platform,
   Pressable,
@@ -24,6 +23,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import * as Location from 'expo-location';
 import Svg, { Circle as SvgCircle, Line, Rect, Text as SvgText } from 'react-native-svg';
+import { useResponsiveLayout } from '../hooks/useResponsiveLayout';
 
 import {
   getSavedDeviceLocation,
@@ -49,6 +49,7 @@ if (Platform.OS !== 'web') {
 export default function LokasiScreen() {
   const router = useRouter();
   const mapRef = useRef<any>(null);
+  const { contentMaxWidth, horizontalPadding, mapHeight } = useResponsiveLayout();
 
   // -----------------------------------------------------------------------
   // STATE LOKASI & SENSOR GPS DEVICE
@@ -246,7 +247,7 @@ export default function LokasiScreen() {
     // Platform Android / iOS Native
     if (Platform.OS !== 'web' && MapView) {
       return (
-        <View style={styles.mapContainer}>
+        <View style={[styles.mapContainer, { height: mapHeight, marginHorizontal: horizontalPadding }]}>
           <MapView
             ref={mapRef}
             style={styles.mapView}
@@ -319,7 +320,7 @@ export default function LokasiScreen() {
 
     // Platform Web Browser (Google Maps Embed Zoom Presisi z=17)
     return (
-      <View style={styles.webMapContainer}>
+      <View style={[styles.webMapContainer, { marginHorizontal: horizontalPadding }]}>
         {Platform.OS === 'web' ? (
           // @ts-ignore
           <iframe
@@ -328,7 +329,7 @@ export default function LokasiScreen() {
             src={`https://maps.google.com/maps?q=${userCoords.latitude},${userCoords.longitude}&z=17&output=embed`}
             style={{
               width: '100%',
-              height: 320,
+              height: mapHeight,
               border: 'none',
               borderRadius: 16,
             }}
@@ -353,8 +354,9 @@ export default function LokasiScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.safeArea}>
-      {/* HEADER NAVIGASI */}
+    <SafeAreaView style={styles.safeArea} edges={['top', 'bottom', 'left', 'right']}>
+      <View style={[styles.responsiveShell, { maxWidth: contentMaxWidth }]}>
+        {/* HEADER NAVIGASI */}
       <View style={styles.headerBar}>
         <Pressable style={styles.backButton} onPress={() => router.back()}>
           <Text style={styles.backButtonText}>← Kembali</Text>
@@ -372,7 +374,7 @@ export default function LokasiScreen() {
         {/* ========================================================================= */}
         {/* KARTU INFORMASI LOKASI & KOORDINAT DEVICE PENGGUNA                       */}
         {/* ========================================================================= */}
-        <View style={styles.cardContainer}>
+        <View style={[styles.cardContainer, { marginHorizontal: horizontalPadding }]}>
           <View style={styles.cardHeaderRow}>
             <View>
               <Text style={styles.cardSectionTag}>SISTEM LAYANAN BERBASIS LOKASI (GPS)</Text>
@@ -441,6 +443,7 @@ export default function LokasiScreen() {
           </View>
         </View>
       </ScrollView>
+      </View>
     </SafeAreaView>
   );
 }
@@ -452,6 +455,11 @@ const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
     backgroundColor: '#F8FAFC',
+    alignItems: 'center',
+  },
+  responsiveShell: {
+    flex: 1,
+    width: '100%',
   },
   headerBar: {
     flexDirection: 'row',

@@ -42,6 +42,7 @@ import {
   DifficultyFilterPreference,
   useAuth,
 } from '../context/AuthContext';
+import { useResponsiveLayout } from '../hooks/useResponsiveLayout';
 import { OPTIMIZED_IMAGE_CACHE_POLICY } from '../utils/imageOptimizer';
 
 const DIFFICULTY_OPTIONS: { value: DifficultyFilterPreference; label: string }[] = [
@@ -68,6 +69,7 @@ function ArrowLeftIcon({ size = 20, color = '#0F2850' }: { size?: number; color?
 
 export default function SettingsScreen() {
   const router = useRouter();
+  const { contentMaxWidth, horizontalPadding } = useResponsiveLayout();
 
   // [WEEK 11 - TASK 01 & WEEK 12 - TASK 02] Global State + AsyncStorage Persistence
   const {
@@ -165,7 +167,13 @@ export default function SettingsScreen() {
 
   return (
     <View style={[styles.outerContainer, isDarkPreview && styles.outerContainerDark]}>
-      <View style={[styles.screenWrapper, isDarkPreview && styles.screenWrapperDark]}>
+      <View
+        style={[
+          styles.screenWrapper,
+          { maxWidth: contentMaxWidth },
+          isDarkPreview && styles.screenWrapperDark,
+        ]}
+      >
         <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right', 'bottom']}>
           {/* Top Navigation Header */}
           <View style={[styles.topBar, isDarkPreview && styles.topBarDark]}>
@@ -186,7 +194,7 @@ export default function SettingsScreen() {
 
           <ScrollView
             style={styles.scrollView}
-            contentContainerStyle={styles.scrollContent}
+            contentContainerStyle={[styles.scrollContent, { paddingHorizontal: horizontalPadding }]}
             showsVerticalScrollIndicator={false}
           >
             {/* KARTU DATA PENGGUNA */}

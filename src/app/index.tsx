@@ -4,6 +4,7 @@ import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import Svg, { Defs, Path, RadialGradient, Rect, Stop } from "react-native-svg";
 import { useAuth } from "../context/AuthContext";
+import { useResponsiveLayout } from "../hooks/useResponsiveLayout";
 
 const PROGRESS_BAR_WIDTH = 220;
 
@@ -68,6 +69,7 @@ function DocumentLogoIcon() {
 
 export default function SplashScreenView() {
   const router = useRouter();
+  const { formMaxWidth, horizontalPadding } = useResponsiveLayout();
   // [WEEK 12 - TASK 02] Tunggu Hydration AsyncStorage selesai sebelum navigasi
   const { isHydrated, hasActiveSession, hydrationStatus } = useAuth();
 
@@ -95,7 +97,7 @@ export default function SplashScreenView() {
 
   return (
     <Pressable style={styles.outerContainer} onPress={navigateNext}>
-      <View style={styles.screenWrapper}>
+      <View style={[styles.screenWrapper, { maxWidth: formMaxWidth }]}>
         {/* Ambient warm glow di sisi kanan bawah sesuai gambar */}
         <View style={StyleSheet.absoluteFill} pointerEvents="none">
           <Svg width="100%" height="100%">
@@ -125,7 +127,10 @@ export default function SplashScreenView() {
           </Svg>
         </View>
 
-        <SafeAreaView style={styles.safeArea}>
+        <SafeAreaView
+          style={[styles.safeArea, { paddingHorizontal: horizontalPadding }]}
+          edges={["top", "bottom", "left", "right"]}
+        >
           {/* Spacer atas */}
           <View style={styles.topSpacer} />
 

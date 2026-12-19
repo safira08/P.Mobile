@@ -26,6 +26,7 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import Svg, { Path } from "react-native-svg";
 import TodoItemCard, { TodoCardItem } from "../components/TodoItemCard";
+import { useResponsiveLayout } from "../hooks/useResponsiveLayout";
 import { classifyApiError, isAbortError, safeFetchJson } from "../utils/apiClient";
 import { sendTaskNotification } from "../utils/notificationService";
 
@@ -98,6 +99,7 @@ function RefreshIcon({
 // ==========================================
 export default function TodoListScreen() {
     const router = useRouter();
+    const { contentMaxWidth, horizontalPadding } = useResponsiveLayout();
 
     // State Utama
     const [todos, setTodos] = useState<TodoItem[]>([]);
@@ -412,10 +414,10 @@ export default function TodoListScreen() {
 
     return (
         <View style={styles.outerContainer}>
-            <View style={styles.screenWrapper}>
+            <View style={[styles.screenWrapper, { maxWidth: contentMaxWidth }]}>
                 <SafeAreaView
                     style={styles.safeArea}
-                    edges={["top", "left", "right"]}
+                    edges={["top", "bottom", "left", "right"]}
                 >
                     {/* ==========================================
               HEADER PERSIS TARGET UI MOBILE
@@ -506,7 +508,10 @@ export default function TodoListScreen() {
                                     data={visibleTodos}
                                     keyExtractor={keyExtractorTodo}
                                     style={styles.scrollList}
-                                    contentContainerStyle={styles.scrollContent}
+                                    contentContainerStyle={[
+                                        styles.scrollContent,
+                                        { paddingHorizontal: horizontalPadding },
+                                    ]}
                                     showsVerticalScrollIndicator={false}
                                     initialNumToRender={TODO_PAGE_SIZE}
                                     maxToRenderPerBatch={TODO_PAGE_SIZE}

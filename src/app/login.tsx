@@ -1,6 +1,5 @@
 import NetInfo, { NetInfoState } from '@react-native-community/netinfo';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import * as Location from 'expo-location';
 import { useRouter } from 'expo-router';
 /**
  * =========================================================================
@@ -29,7 +28,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import { useAuth } from '../context/AuthContext';
-import { saveDeviceLocation } from '../utils/lbsService';
+import { useResponsiveLayout } from '../hooks/useResponsiveLayout';
 
 // ==========================================
 // VALIDASI HELPERS
@@ -198,6 +197,7 @@ function WarningIcon({ size = 18, color = '#DC2626' }: { size?: number; color?: 
 export default function LoginPage() {
   const router = useRouter();
   const { login, register } = useAuth();
+  const { formMaxWidth, isSmallPhone } = useResponsiveLayout();
 
   const [activeTab, setActiveTab] = useState<'login' | 'register'>('login');
 
@@ -417,7 +417,7 @@ export default function LoginPage() {
     <View style={styles.outerContainer}>
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        style={styles.keyboardContainer}
+        style={[styles.keyboardContainer, { maxWidth: formMaxWidth }]}
       >
         <ScrollView
           contentContainerStyle={styles.scrollContent}
@@ -425,7 +425,10 @@ export default function LoginPage() {
           bounces={false}
           keyboardShouldPersistTaps="handled"
         >
-          <SafeAreaView style={styles.safeArea}>
+          <SafeAreaView
+            style={[styles.safeArea, { paddingHorizontal: isSmallPhone ? 14 : 22 }]}
+            edges={['top', 'bottom', 'left', 'right']}
+          >
             {/* Badge Atas */}
             <View style={styles.topBadgePill}>
               <ShieldCheckIcon size={14} color="#1D4ED8" />
