@@ -23,6 +23,11 @@
  *            - Menyinkronkan kembali koneksi NetInfo & izin lokasi saat kembali aktif
  *              tanpa menghilangkan state tab, pencarian, maupun draft pengguna.
  *            - Membersihkan listener dengan subscription.remove() saat unmount.
+ * [WEEK 13 - TASK 02] : Optimize Application Rendering:
+ *            - Pemisahan komponen (BerandaNoteCard & BerandaListHeader) + React.memo.
+ *            - useMemo untuk penyaringan daftar materi, pagination, statistik profil,
+ *              pencarian mata kuliah, dan daftar bookmark.
+ *            - useCallback untuk menstabilkan handler & renderItem FlatList.
  * =========================================================================
  */
 
@@ -30,7 +35,7 @@ import NetInfo, { NetInfoState } from '@react-native-community/netinfo';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Image as ExpoImage } from 'expo-image';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -53,6 +58,8 @@ if (Platform.OS !== 'web') {
 import Svg, { Circle, Defs, Line, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
 import { useAuth } from '../context/AuthContext';
 import { useAppLifecycle } from '../hooks/useAppLifecycle';
+import BerandaListHeader from '../components/BerandaListHeader';
+import BerandaNoteCard from '../components/BerandaNoteCard';
 import UnggahScreen from '../components/UnggahScreen';
 import {
   pickDocumentFile,
@@ -754,6 +761,15 @@ const INITIAL_NOTES: NoteItem[] = [
 // [WEEK 13 - SLIDE 9] Jumlah item per halaman untuk Pagination & Lazy Loading
 const BERANDA_PAGE_SIZE = 4;
 
+// [WEEK 13 - TASK 02] Hoist data statis mata kuliah agar tidak dialokasikan ulang tiap render
+const COURSES_LIST = [
+  { code: 'CS-201', name: 'Struktur Data & Algoritma', count: 14, minPrice: 25000, level: 'Sulit' },
+  { code: 'CS-302', name: 'Pemrograman Mobile', count: 9, minPrice: 10000, level: 'Dasar (Termurah)' },
+  { code: 'IF-204', name: 'Jaringan Komputer', count: 11, minPrice: 15000, level: 'Menengah' },
+  { code: 'BD-103', name: 'Basis Data Terdistribusi', count: 8, minPrice: 15000, level: 'Menengah' },
+  { code: 'AI-401', name: 'Kecerdasan Buatan & ML', count: 7, minPrice: 35000, level: 'Eksklusif' },
+] as const;
+
 // Format Rupiah Indonesia
 function formatRupiah(amount: number): string {
   return 'Rp' + amount.toLocaleString('id-ID');
@@ -1237,15 +1253,91 @@ export default function DashboardScreen() {
   // Persistent Preference (langsung membaca & memperbarui Global State + AsyncStorage)
   const difficultyFilter = preferences.defaultDifficultyFilter;
 
-  // Reset pagination ke halaman pertama setiap kali kata pencarian atau filter berubah
-  useEffect(() => {
+  // [WEEK 13 - TASK 02] Reset pagination langsung di handler (menghindari cascading render dari useEffect)
+  const handleSearchChange = useCallback((text: string) => {
+    setSearchQuery(text);
     setVisibleNotesCount(BERANDA_PAGE_SIZE);
-  }, [searchQuery, difficultyFilter]);
+  }, []);
 
-  const handleSelectDifficultyFilter = (nextFilter: 'semua' | DifficultyLevel) => {
-    // Simpan pilihan filter ke Global State & AsyncStorage agar bertahan setelah restart
-    updatePreferences({ defaultDifficultyFilter: nextFilter });
-  };
+  const handleSelectDifficultyFilter = useCallback(
+    (nextFilter: 'semua' | DifficultyLevel) => {
+      // Simpan pilihan filter ke Global State & AsyncStorage agar bertahan setelah restart
+      updatePreferences({ defaultDifficultyFilter: nextFilter });
+      setVisibleNotesCount(BERANDA_PAGE_SIZE);
+    },
+    [updatePreferences]
+  );
+
+  // [WEEK 13 - TASK 02] Memoize penyaringan, pagination, dan daftar turunan agar tidak dihitung ulang tiap render
+  const filteredNotes = useMemo(() => {
+    const query = searchQuery.toLowerCase();
+    return notes.filter((item) => {
+      const matchQuery =
+        item.title.toLowerCase().includes(query) ||
+        item.course.toLowerCase().includes(query) ||
+        item.courseCode.toLowerCase().includes(query);
+      const matchDiff = difficultyFilter === 'semua' || item.difficulty === difficultyFilter;
+      return matchQuery && matchDiff;
+    });
+  }, [notes, searchQuery, difficultyFilter]);
+
+  const paginatedNotes = useMemo(
+    () => filteredNotes.slice(0, visibleNotesCount),
+    [filteredNotes, visibleNotesCount]
+  );
+
+  const hasMoreNotes = visibleNotesCount < filteredNotes.length;
+
+  const handleLoadMoreNotes = useCallback(() => {
+    if (hasMoreNotes) {
+      setVisibleNotesCount((prev) => Math.min(prev + BERANDA_PAGE_SIZE, filteredNotes.length));
+    }
+  }, [hasMoreNotes, filteredNotes.length]);
+
+  const myNotes = useMemo(
+    () => notes.filter((n) => n.authorNim === globalDisplayNim || n.author === globalDisplayName),
+    [notes, globalDisplayNim, globalDisplayName]
+  );
+
+  const totalUpvotes = useMemo(
+    () => myNotes.reduce((sum, n) => sum + n.upvotes, 0),
+    [myNotes]
+  );
+
+  const filteredCourses = useMemo(() => {
+    const query = courseSearchQuery.toLowerCase();
+    return COURSES_LIST.filter(
+      (c) => c.name.toLowerCase().includes(query) || c.code.toLowerCase().includes(query)
+    );
+  }, [courseSearchQuery]);
+
+  const purchasedNotes = useMemo(() => notes.filter((n) => n.purchased), [notes]);
+
+  const handleTopUpBalance = useCallback(() => {
+    Alert.alert('Top Up SIMAK Pay', 'Pilih nominal top up saldo:', [
+      {
+        text: '+ Rp25.000',
+        onPress: () => {
+          setUserBalance((b) => b + 25000);
+          Alert.alert('Top Up Berhasil', 'Saldo bertambah Rp25.000');
+        },
+      },
+      {
+        text: '+ Rp50.000',
+        onPress: () => {
+          setUserBalance((b) => b + 50000);
+          Alert.alert('Top Up Berhasil', 'Saldo bertambah Rp50.000');
+        },
+      },
+      { text: 'Batal', style: 'cancel' },
+    ]);
+  }, []);
+
+  const handlePreviewNote = useCallback((note: NoteItem) => {
+    setViewingDocumentNote(note);
+  }, []);
+
+  const keyExtractorNote = useCallback((item: NoteItem) => item.id, []);
 
   // =========================================================================
   // GET API BERANDA: Ambil daftar materi dari API
@@ -1343,7 +1435,7 @@ export default function DashboardScreen() {
   // LOGIKA PEMBAYARAN & UNDUH MATERI BERBAYAR
   // (Harus Berbayar Berdasarkan Tingkat Kesulitan, Paling Murah Rp10.000,00)
   // ==========================================
-  const handleInitiateDownload = (note: NoteItem) => {
+  const handleInitiateDownload = useCallback((note: NoteItem) => {
     if (note.purchased) {
       // Picu notifikasi push saat proses unduh selesai (Week 10)
       sendDownloadSuccessNotification(note.title, { id: note.id }).catch(() => {});
@@ -1363,7 +1455,21 @@ export default function DashboardScreen() {
 
     // Tampilkan Modal Pembayaran SIMAK Pay Berbayar
     setSelectedNoteForPurchase(note);
-  };
+  }, []);
+
+  // [WEEK 13 - TASK 02] Callback stabil untuk renderItem FlatList Beranda (dengan BerandaNoteCard memo)
+  const renderBerandaNoteItem = useCallback(
+    ({ item }: { item: NoteItem }) => (
+      <BerandaNoteCard
+        note={item}
+        diffConfig={DIFFICULTY_CONFIG[item.difficulty]}
+        isDark={isDarkTheme}
+        onPreview={handlePreviewNote}
+        onDownload={handleInitiateDownload}
+      />
+    ),
+    [isDarkTheme, handlePreviewNote, handleInitiateDownload]
+  );
 
   const handleConfirmPurchase = () => {
     if (!selectedNoteForPurchase) return;
@@ -1446,10 +1552,6 @@ export default function DashboardScreen() {
     const displayName = globalDisplayName;
     const displayJurusan = globalDisplayJurusan;
     const displaySemester = globalDisplaySemester;
-
-    // Ambil daftar catatan milik user secara dinamis
-    const myNotes = notes.filter(n => n.authorNim === displayNim || n.author === displayName);
-    const totalUpvotes = myNotes.reduce((sum, n) => sum + n.upvotes, 0);
 
     return (
       <View style={styles.tabContentContainer}>
@@ -1735,15 +1837,6 @@ export default function DashboardScreen() {
   // RENDER KONTEN TAB: BERANDA (HOME)
   // =========================================================================
   const renderBerandaTab = () => {
-    const filteredNotes = notes.filter((item) => {
-      const matchQuery =
-        item.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        item.course.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        item.courseCode.toLowerCase().includes(searchQuery.toLowerCase());
-      const matchDiff = difficultyFilter === 'semua' || item.difficulty === difficultyFilter;
-      return matchQuery && matchDiff;
-    });
-
     // 1. Loading State: Tampilkan ActivityIndicator dan teks 'Memuat data...' saat loading === true
     if (berandaLoading) {
       return (
@@ -1783,207 +1876,24 @@ export default function DashboardScreen() {
       );
     }
 
-    const paginatedNotes = filteredNotes.slice(0, visibleNotesCount);
-    const hasMoreNotes = visibleNotesCount < filteredNotes.length;
-
-    const handleLoadMoreNotes = () => {
-      if (hasMoreNotes) {
-        setVisibleNotesCount((prev) => Math.min(prev + BERANDA_PAGE_SIZE, filteredNotes.length));
-      }
-    };
-
-    const renderBerandaHeader = () => (
-      <View style={styles.berandaListHeader}>
-        {/* Wallet / Saldo Card Mahasiswa SIMAK */}
-        <View style={styles.walletCard}>
-          <View style={styles.walletLeftCol}>
-            <Text style={styles.walletLabel}>Saldo SIMAK Pay Mahasiswa</Text>
-            <Text style={styles.walletBalance}>{formatRupiah(userBalance)}</Text>
-            <Text style={styles.walletSub}>Digunakan untuk membeli & mengunduh materi kuliah</Text>
-          </View>
-          <Pressable
-            style={styles.topUpBtn}
-            onPress={() =>
-              Alert.alert('Top Up SIMAK Pay', 'Pilih nominal top up saldo:', [
-                {
-                  text: '+ Rp25.000',
-                  onPress: () => {
-                    setUserBalance((b) => b + 25000);
-                    Alert.alert('Top Up Berhasil', 'Saldo bertambah Rp25.000');
-                  },
-                },
-                {
-                  text: '+ Rp50.000',
-                  onPress: () => {
-                    setUserBalance((b) => b + 50000);
-                    Alert.alert('Top Up Berhasil', 'Saldo bertambah Rp50.000');
-                  },
-                },
-                { text: 'Batal', style: 'cancel' },
-              ])
-            }
-          >
-            <Text style={styles.topUpBtnText}>+ Isi Saldo</Text>
-          </Pressable>
-        </View>
-
-        {/* Kotak Pencarian */}
-        <View style={styles.searchBox}>
-          <TextInput
-            style={styles.searchInput}
-            placeholder="Cari materi kuliah, rangkuman, kode MK..."
-            placeholderTextColor="#94A3B8"
-            value={searchQuery}
-            onChangeText={setSearchQuery}
-          />
-        </View>
-
-        {/* Filter Tingkat Kesulitan Berbayar (Disimpan ke AsyncStorage — Task 02) */}
-        <Text style={[styles.filterSectionTitle, isDarkTheme && styles.darkTextSecondary]}>
-          Filter Biaya & Tingkat Kesulitan (Tersimpan Otomatis):
-        </Text>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterScroll}>
-          <Pressable
-            style={[styles.filterChip, difficultyFilter === 'semua' && styles.filterChipActive]}
-            onPress={() => handleSelectDifficultyFilter('semua')}
-          >
-            <Text style={[styles.filterChipText, difficultyFilter === 'semua' && styles.filterChipTextActive]}>
-              Semua Materi
-            </Text>
-          </Pressable>
-
-          <Pressable
-            style={[styles.filterChip, difficultyFilter === 'dasar' && styles.filterChipActive]}
-            onPress={() => handleSelectDifficultyFilter('dasar')}
-          >
-            <Text style={[styles.filterChipText, difficultyFilter === 'dasar' && styles.filterChipTextActive]}>
-              Dasar (Rp10.000 - Termurah)
-            </Text>
-          </Pressable>
-
-          <Pressable
-            style={[styles.filterChip, difficultyFilter === 'menengah' && styles.filterChipActive]}
-            onPress={() => handleSelectDifficultyFilter('menengah')}
-          >
-            <Text style={[styles.filterChipText, difficultyFilter === 'menengah' && styles.filterChipTextActive]}>
-              Menengah (Rp15.000)
-            </Text>
-          </Pressable>
-
-          <Pressable
-            style={[styles.filterChip, difficultyFilter === 'sulit' && styles.filterChipActive]}
-            onPress={() => handleSelectDifficultyFilter('sulit')}
-          >
-            <Text style={[styles.filterChipText, difficultyFilter === 'sulit' && styles.filterChipTextActive]}>
-              Sulit (Rp25.000)
-            </Text>
-          </Pressable>
-
-          <Pressable
-            style={[styles.filterChip, difficultyFilter === 'eksklusif' && styles.filterChipActive]}
-            onPress={() => handleSelectDifficultyFilter('eksklusif')}
-          >
-            <Text style={[styles.filterChipText, difficultyFilter === 'eksklusif' && styles.filterChipTextActive]}>
-              Eksklusif (Rp35.000)
-            </Text>
-          </Pressable>
-        </ScrollView>
-
-        {/* [WEEK 13 - SLIDE 9] Indikator Pagination & Efficient List Rendering */}
-        <View style={styles.paginationSummaryRow}>
-          <Text style={[styles.paginationSummaryText, isDarkTheme && styles.darkTextSecondary]}>
-            Menampilkan {paginatedNotes.length} dari {filteredNotes.length} materi
-          </Text>
-          <View style={styles.paginationBadge}>
-            <Text style={styles.paginationBadgeText}>FlatList • Pagination</Text>
-          </View>
-        </View>
-      </View>
-    );
-
-    const renderBerandaNoteItem = ({ item: note }: { item: NoteItem }) => {
-      const diffConfig = DIFFICULTY_CONFIG[note.difficulty];
-      const rawImageSource = note.fileType?.startsWith('image/')
-        ? note.fileUri || note.imageUrl
-        : !note.fileUri
-          ? note.imageUrl
-          : undefined;
-      const thumbUri = getOptimizedImageUrl(rawImageSource, 'thumbnail');
-
-      return (
-        <View style={styles.noteItemCard}>
-          {thumbUri && (
-            <Pressable
-              style={styles.noteThumbContainer}
-              onPress={() => setViewingDocumentNote(note)}
-              accessibilityRole="button"
-              accessibilityLabel={`Lihat pratinjau ${note.title}`}
-            >
-              <ExpoImage
-                source={{ uri: thumbUri }}
-                style={styles.noteThumbImage}
-                contentFit="cover"
-                cachePolicy={OPTIMIZED_IMAGE_CACHE_POLICY}
-                transition={200}
-                recyclingKey={note.id}
-              />
-            </Pressable>
-          )}
-
-          <View style={styles.noteCardTopRow}>
-            <View style={styles.badgesGroup}>
-              <View style={styles.codeBadge}>
-                <Text style={styles.codeBadgeText}>{note.courseCode}</Text>
-              </View>
-              <View style={[styles.difficultyBadge, { backgroundColor: diffConfig.badgeBg }]}>
-                <Text style={[styles.difficultyBadgeText, { color: diffConfig.color }]}>
-                  {diffConfig.label} • {formatRupiah(note.price)}
-                </Text>
-              </View>
-            </View>
-            <Text style={styles.timeAgoText}>{note.semester}</Text>
-          </View>
-
-          <Text style={styles.noteItemTitle}>{note.title}</Text>
-          <Text style={styles.noteItemDesc} numberOfLines={2}>
-            {note.description}
-          </Text>
-
-          <View style={styles.noteCardBottomRow}>
-            <Text style={styles.noteAuthorLabel}>Oleh: {note.author} ({note.pages} Halaman)</Text>
-
-            <Pressable
-              style={[
-                styles.paidDownloadBtn,
-                note.purchased ? styles.paidDownloadBtnPurchased : styles.paidDownloadBtnActive,
-              ]}
-              onPress={() => handleInitiateDownload(note)}
-            >
-              {note.purchased ? (
-                <>
-                  <VerifiedCheckIcon size={13} color="#059669" />
-                  <Text style={styles.paidDownloadPurchasedText}>Unduh (Milik Anda)</Text>
-                </>
-              ) : (
-                <>
-                  <LockIcon size={13} color="#FFFFFF" />
-                  <Text style={styles.paidDownloadText}>
-                    Beli & Unduh ({formatRupiah(note.price)})
-                  </Text>
-                </>
-              )}
-            </Pressable>
-          </View>
-        </View>
-      );
-    };
-
     return (
       <FlatList
         data={paginatedNotes}
-        keyExtractor={(item) => item.id}
+        keyExtractor={keyExtractorNote}
         renderItem={renderBerandaNoteItem}
-        ListHeaderComponent={renderBerandaHeader()}
+        ListHeaderComponent={
+          <BerandaListHeader
+            userBalance={userBalance}
+            searchQuery={searchQuery}
+            difficultyFilter={difficultyFilter}
+            visibleCount={paginatedNotes.length}
+            totalCount={filteredNotes.length}
+            isDarkTheme={isDarkTheme}
+            onTopUpPress={handleTopUpBalance}
+            onSearchChange={handleSearchChange}
+            onSelectDifficulty={handleSelectDifficultyFilter}
+          />
+        }
         ListEmptyComponent={
           <View style={styles.emptyStateBox}>
             <Text style={styles.emptyStateTitle}>Materi Tidak Ditemukan</Text>
@@ -2007,7 +1917,7 @@ export default function DashboardScreen() {
                 </Text>
               )}
             </View>
-          ) : null
+          ) : undefined
         }
         style={styles.mainScrollView}
         contentContainerStyle={[styles.mainScrollContent, styles.berandaFlatListContent]}
@@ -2026,20 +1936,6 @@ export default function DashboardScreen() {
   // RENDER KONTEN TAB: CARI / MK
   // =========================================================================
   const renderCariMKTab = () => {
-    const coursesList = [
-
-      { code: 'CS-201', name: 'Struktur Data & Algoritma', count: 14, minPrice: 25000, level: 'Sulit' },
-      { code: 'CS-302', name: 'Pemrograman Mobile', count: 9, minPrice: 10000, level: 'Dasar (Termurah)' },
-      { code: 'IF-204', name: 'Jaringan Komputer', count: 11, minPrice: 15000, level: 'Menengah' },
-      { code: 'BD-103', name: 'Basis Data Terdistribusi', count: 8, minPrice: 15000, level: 'Menengah' },
-      { code: 'AI-401', name: 'Kecerdasan Buatan & ML', count: 7, minPrice: 35000, level: 'Eksklusif' },
-    ];
-
-    const filteredCourses = coursesList.filter((c) =>
-      c.name.toLowerCase().includes(courseSearchQuery.toLowerCase()) ||
-      c.code.toLowerCase().includes(courseSearchQuery.toLowerCase())
-    );
-
     return (
       <View style={styles.tabContentContainer}>
         <View style={styles.pageHeaderBanner}>
@@ -2067,7 +1963,7 @@ export default function DashboardScreen() {
             key={c.code}
             style={styles.courseCard}
             onPress={() => {
-              setSearchQuery(c.name);
+              handleSearchChange(c.name);
               setActiveTab('beranda');
             }}
           >
@@ -2092,9 +1988,6 @@ export default function DashboardScreen() {
   // RENDER KONTEN TAB: BOOKMARK & KOLEKSI DIBELI
   // =========================================================================
   const renderBookmarkTab = () => {
-    // Data dinamis: catatan yang telah dibeli dari state notes (bukan statis)
-    const purchasedNotes = notes.filter((n) => n.purchased);
-
     return (
       <View style={styles.tabContentContainer}>
         <View style={styles.pageHeaderBanner}>

@@ -8,7 +8,7 @@
  * =========================================================================
  */
 
-import React, { useState } from 'react';
+import React, { memo, useCallback, useState } from 'react';
 import { Alert, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { usePerformanceMonitor } from '../hooks/usePerformanceMonitor';
 import { clearExpoImageCache } from '../utils/imageOptimizer';
@@ -17,7 +17,7 @@ interface PerformanceMonitorCardProps {
   isDark?: boolean;
 }
 
-export default function PerformanceMonitorCard({
+function PerformanceMonitorCardComponent({
   isDark = false,
 }: PerformanceMonitorCardProps) {
   const {
@@ -37,30 +37,34 @@ export default function PerformanceMonitorCard({
   const fpsColor =
     metrics.fps >= 55 ? '#059669' : metrics.fps >= 40 ? '#D97706' : '#DC2626';
 
-  const handleCaptureBaseline = async () => {
+  const handleCaptureBaseline = useCallback(async () => {
     const snap = await captureBaseline();
     Alert.alert(
       'Baseline Tercatat ✓',
       `Kondisi awal disimpan pada ${snap.capturedAt}:\n• FPS: ${snap.fps} fps\n• Beban JS/CPU: ${snap.estimatedCpuPct}%\n• Memori: ${snap.memoryUsedMB !== null ? `${snap.memoryUsedMB} MB` : 'Pantau via Android Studio / Xcode Profiler'}\n• Startup: ${snap.startupTimeMs} ms`
     );
-  };
+  }, [captureBaseline]);
 
-  const handleCaptureOptimized = async () => {
+  const handleCaptureOptimized = useCallback(async () => {
     const snap = await captureOptimized();
     Alert.alert(
       'Hasil Optimasi Tercatat ✓',
       `Kondisi sesudah optimasi disimpan pada ${snap.capturedAt}:\n• FPS: ${snap.fps} fps\n• Beban JS/CPU: ${snap.estimatedCpuPct}%\n• Memori: ${snap.memoryUsedMB !== null ? `${snap.memoryUsedMB} MB` : 'Pantau via Android Studio / Xcode Profiler'}`
     );
-  };
+  }, [captureOptimized]);
 
-  const handleClearImageCache = async () => {
+  const handleClearImageCache = useCallback(async () => {
     const ok = await clearExpoImageCache();
     setCacheNotice(
       ok
         ? 'Cache memori & disk expo-image berhasil dibersihkan.'
         : 'Cache gambar dibersihkan (mode web menggunakan cache browser).'
     );
-  };
+  }, []);
+
+  const handleToggleMonitoring = useCallback(() => {
+    setIsMonitoring(!isMonitoring);
+  }, [isMonitoring, setIsMonitoring]);
 
   return (
     <View style={[styles.card, isDark && styles.cardDark]}>
@@ -70,7 +74,7 @@ export default function PerformanceMonitorCard({
         </View>
         <Pressable
           style={[styles.togglePill, !isMonitoring && styles.togglePillPaused]}
-          onPress={() => setIsMonitoring(!isMonitoring)}
+          onPress={handleToggleMonitoring}
         >
           <Text style={[styles.togglePillText, !isMonitoring && styles.togglePillTextPaused]}>
             {isMonitoring ? '● LIVE' : '⏸ JEDA'}
@@ -144,6 +148,9 @@ export default function PerformanceMonitorCard({
         </Text>
         <Text style={[styles.infoLine, isDark && styles.textMutedDark]}>
           • Daftar Materi & Tugas: FlatList virtualized + Pagination bertahap
+        </Text>
+        <Text style={[styles.infoLine, isDark && styles.textMutedDark]}>
+          • Optimasi Rendering (Task 02): React.memo, useMemo, useCallback & pemisahan komponen
         </Text>
       </View>
 
@@ -248,6 +255,11 @@ export default function PerformanceMonitorCard({
     </View>
   );
 }
+
+const PerformanceMonitorCard = memo(PerformanceMonitorCardComponent);
+PerformanceMonitorCard.displayName = 'PerformanceMonitorCard';
+
+export default PerformanceMonitorCard;
 
 const styles = StyleSheet.create({
   card: {

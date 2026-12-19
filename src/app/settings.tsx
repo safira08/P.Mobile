@@ -23,7 +23,7 @@
 
 import { Image as ExpoImage } from 'expo-image';
 import { useRouter } from 'expo-router';
-import { useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -142,15 +142,28 @@ export default function SettingsScreen() {
     );
   };
 
-  const handleSelectTheme = (theme: AppThemePreference) => {
-    // [TASK 01 + TASK 02] Update preferensi tema pada Global State & AsyncStorage
-    updatePreferences({ theme });
-  };
+  const handleSelectTheme = useCallback(
+    (theme: AppThemePreference) => {
+      // [TASK 01 + TASK 02] Update preferensi tema pada Global State & AsyncStorage
+      updatePreferences({ theme });
+    },
+    [updatePreferences]
+  );
 
-  const handleSelectDifficultyFilter = (defaultDifficultyFilter: DifficultyFilterPreference) => {
-    // [TASK 02] Simpan preferensi filter kesulitan catatan default ke AsyncStorage
-    updatePreferences({ defaultDifficultyFilter });
-  };
+  const handleSelectDifficultyFilter = useCallback(
+    (defaultDifficultyFilter: DifficultyFilterPreference) => {
+      // [TASK 02] Simpan preferensi filter kesulitan catatan default ke AsyncStorage
+      updatePreferences({ defaultDifficultyFilter });
+    },
+    [updatePreferences]
+  );
+
+  const handleToggleNotifications = useCallback(
+    (value: boolean) => {
+      updatePreferences({ notificationsEnabled: value });
+    },
+    [updatePreferences]
+  );
 
   const handleManualPersist = async () => {
     setIsStorageBusy(true);
@@ -214,12 +227,16 @@ export default function SettingsScreen() {
   };
 
   const isDarkPreview = preferences.theme === 'Gelap';
-  const initials = (user?.nama || 'M')
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((part) => part[0]?.toUpperCase() || '')
-    .join('');
+  const initials = useMemo(
+    () =>
+      (user?.nama || 'M')
+        .split(/\s+/)
+        .filter(Boolean)
+        .slice(0, 2)
+        .map((part) => part[0]?.toUpperCase() || '')
+        .join(''),
+    [user?.nama]
+  );
 
   const persistenceBadgeLabel = !isHydrated
     ? 'MEMUAT...'
@@ -467,7 +484,7 @@ export default function SettingsScreen() {
                 </View>
                 <Switch
                   value={preferences.notificationsEnabled}
-                  onValueChange={(value) => updatePreferences({ notificationsEnabled: value })}
+                  onValueChange={handleToggleNotifications}
                   trackColor={{ false: '#CBD5E1', true: '#0284C7' }}
                   thumbColor="#FFFFFF"
                 />

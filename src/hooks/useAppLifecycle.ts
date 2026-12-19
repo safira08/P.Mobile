@@ -40,7 +40,11 @@ export interface UseAppLifecycleResult {
 export function useAppLifecycle(
   options: UseAppLifecycleOptions = {}
 ): UseAppLifecycleResult {
-  const initialState: AppStateStatus = AppState.currentState ?? 'active';
+  const rawCurrent = AppState.currentState;
+  const initialState: AppStateStatus =
+    rawCurrent === 'active' || rawCurrent === 'background' || rawCurrent === 'inactive'
+      ? rawCurrent
+      : 'active';
   const [appState, setAppState] = useState<AppStateStatus>(initialState);
   const [previousAppState, setPreviousAppState] = useState<AppStateStatus>(initialState);
   const appStateRef = useRef<AppStateStatus>(initialState);

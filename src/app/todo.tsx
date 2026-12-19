@@ -9,7 +9,7 @@
  */
 
 import { useRouter } from "expo-router";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
     ActivityIndicator,
     Alert,
@@ -25,6 +25,7 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import Svg, { Path } from "react-native-svg";
+import TodoItemCard, { TodoCardItem } from "../components/TodoItemCard";
 import { sendTaskNotification } from "../utils/notificationService";
 
 // ==========================================
@@ -85,46 +86,6 @@ function RefreshIcon({
                 d="M21 12A9 9 0 1 1 18.36 5.64L21 8M21 3V8H16"
                 stroke={color}
                 strokeWidth="2.2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-            />
-        </Svg>
-    );
-}
-
-function CheckmarkIcon({
-    size = 15,
-    color = "#10B981",
-}: {
-    size?: number;
-    color?: string;
-}) {
-    return (
-        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-            <Path
-                d="M20 6L9 17L4 12"
-                stroke={color}
-                strokeWidth="3"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-            />
-        </Svg>
-    );
-}
-
-function TrashIcon({
-    size = 18,
-    color = "#0D9488",
-}: {
-    size?: number;
-    color?: string;
-}) {
-    return (
-        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-            <Path
-                d="M3 6H5H21M19 6V20C19 21.1 18.1 22 17 22H7C5.9 22 5 21.1 5 20V6M8 6V4C8 2.9 8.9 2 10 2H14C15.1 2 16 2.9 16 4V6M10 11V17M14 11V17"
-                stroke={color}
-                strokeWidth="2"
                 strokeLinecap="round"
                 strokeLinejoin="round"
             />
@@ -269,68 +230,71 @@ export default function TodoListScreen() {
     // ----------------------------------------------------
     // FITUR 04: UBAH STATUS TUGAS (CENTANG / TOGGLE DENGAN PATCH)
     // Klik centang -> status berubah -> kirim PATCH ke server
+    // [WEEK 13 - TASK 02] Distabilkan dengan useCallback agar TodoItemCard memo tidak re-render
     // ----------------------------------------------------
-    const handleToggleTodo = async (todo: TodoItem) => {
-        const nextStatus = !todo.completed;
+    const handleToggleTodo = useCallback(
+        async (todo: TodoCardItem) => {
+            const nextStatus = !todo.completed;
 
-        // 1. Langsung update status di layar (Centang/Uncentang instan)
-        setTodos((prev) =>
-            prev.map((item) =>
-                item.id === todo.id ? { ...item, completed: nextStatus } : item,
-            ),
-        );
+            // 1. Langsung update status di layar (Centang/Uncentang instan)
+            setTodos((prev) =>
+                prev.map((item) =>
+                    item.id === todo.id ? { ...item, completed: nextStatus } : item,
+                ),
+            );
 
-        if (nextStatus) {
-            router.push({
-                pathname: "/unggah",
-                params: {
-                    mataKuliah: todo.course ?? todo.title,
-                    returnToTodo: "true",
-                },
-            });
-        }
-
-        // 2. Kirim update ke server API via PATCH
-        try {
-            // Catatan Penugasan: PATCH /todos/1 (simulasi update status selesai)
-            const targetId = todo.id <= 200 ? todo.id : 1;
-            const response = await fetch(`${API_BASE_URL}/todos/${targetId}`, {
-                method: "PATCH",
-                headers: {
-                    "Content-Type": "application/json; charset=UTF-8",
-                },
-                body: JSON.stringify({
-                    completed: nextStatus,
-                }),
-            });
-            if (!response.ok) {
-                throw new Error(`Server API status: ${response.status}`);
+            if (nextStatus) {
+                router.push({
+                    pathname: "/unggah",
+                    params: {
+                        mataKuliah: todo.course ?? todo.title,
+                        returnToTodo: "true",
+                    },
+                });
             }
-        } catch {
-            if (!nextStatus) {
-                setTodos((prev) =>
-                    prev.map((item) =>
-                        item.id === todo.id
-                            ? { ...item, completed: todo.completed }
-                            : item,
-                    ),
+
+            // 2. Kirim update ke server API via PATCH
+            try {
+                // Catatan Penugasan: PATCH /todos/1 (simulasi update status selesai)
+                const targetId = todo.id <= 200 ? todo.id : 1;
+                const response = await fetch(`${API_BASE_URL}/todos/${targetId}`, {
+                    method: "PATCH",
+                    headers: {
+                        "Content-Type": "application/json; charset=UTF-8",
+                    },
+                    body: JSON.stringify({
+                        completed: nextStatus,
+                    }),
+                });
+                if (!response.ok) {
+                    throw new Error(`Server API status: ${response.status}`);
+                }
+            } catch {
+                if (!nextStatus) {
+                    setTodos((prev) =>
+                        prev.map((item) =>
+                            item.id === todo.id
+                                ? { ...item, completed: todo.completed }
+                                : item,
+                        ),
+                    );
+                }
+                Alert.alert(
+                    "Status Tugas",
+                    nextStatus
+                        ? "Tugas tetap dibuka untuk diunggah, tetapi status server gagal diperbarui."
+                        : "Gagal memperbarui status ke server API.",
                 );
             }
-            Alert.alert(
-                "Status Tugas",
-                nextStatus
-                    ? "Tugas tetap dibuka untuk diunggah, tetapi status server gagal diperbarui."
-                    : "Gagal memperbarui status ke server API.",
-            );
-        }
-
-    };
+        },
+        [router],
+    );
 
     // ----------------------------------------------------
     // FITUR HAPUS TUGAS (DELETE LANGSUNG)
     // Klik icon tempat sampah -> tugas terhapus langsung dari daftar
     // ----------------------------------------------------
-    const handleDeleteTodo = async (todoId: number) => {
+    const handleDeleteTodo = useCallback(async (todoId: number) => {
         // 1. Langsung hapus dari daftar di layar
         setTodos((prev) => prev.filter((item) => item.id !== todoId));
 
@@ -343,7 +307,35 @@ export default function TodoListScreen() {
         } catch {
             // Mock API tidak memblokir hapus lokal
         }
-    };
+    }, []);
+
+    // [WEEK 13 - TASK 02] Memoize slice data & callback FlatList untuk mencegah re-render saat mengetik
+    const visibleTodos = useMemo(
+        () => todos.slice(0, visibleCount),
+        [todos, visibleCount],
+    );
+
+    const keyExtractorTodo = useCallback((item: TodoItem) => String(item.id), []);
+
+    const handleLoadMoreTodos = useCallback(() => {
+        setVisibleCount((prev) => Math.min(prev + TODO_PAGE_SIZE, todos.length));
+    }, [todos.length]);
+
+    const handleRefreshTodos = useCallback(() => {
+        setVisibleCount(TODO_PAGE_SIZE);
+        fetchTodos(true);
+    }, [fetchTodos]);
+
+    const renderTodoItem = useCallback(
+        ({ item }: { item: TodoItem }) => (
+            <TodoItemCard
+                todo={item}
+                onToggle={handleToggleTodo}
+                onDelete={handleDeleteTodo}
+            />
+        ),
+        [handleToggleTodo, handleDeleteTodo],
+    );
 
     return (
         <View style={styles.outerContainer}>
@@ -438,8 +430,8 @@ export default function TodoListScreen() {
                                 </View>
                             ) : (
                                 <FlatList
-                                    data={todos.slice(0, visibleCount)}
-                                    keyExtractor={(item) => String(item.id)}
+                                    data={visibleTodos}
+                                    keyExtractor={keyExtractorTodo}
                                     style={styles.scrollList}
                                     contentContainerStyle={styles.scrollContent}
                                     showsVerticalScrollIndicator={false}
@@ -447,24 +439,12 @@ export default function TodoListScreen() {
                                     maxToRenderPerBatch={TODO_PAGE_SIZE}
                                     windowSize={5}
                                     removeClippedSubviews={Platform.OS !== "web"}
-                                    onEndReached={() => {
-                                        if (visibleCount < todos.length) {
-                                            setVisibleCount((prev) =>
-                                                Math.min(
-                                                    prev + TODO_PAGE_SIZE,
-                                                    todos.length,
-                                                ),
-                                            );
-                                        }
-                                    }}
+                                    onEndReached={handleLoadMoreTodos}
                                     onEndReachedThreshold={0.4}
                                     refreshControl={
                                         <RefreshControl
                                             refreshing={refreshing}
-                                            onRefresh={() => {
-                                                setVisibleCount(TODO_PAGE_SIZE);
-                                                fetchTodos(true);
-                                            }}
+                                            onRefresh={handleRefreshTodos}
                                             colors={["#0284C7", "#F97316"]}
                                         />
                                     }
@@ -483,14 +463,7 @@ export default function TodoListScreen() {
                                         visibleCount < todos.length ? (
                                             <Pressable
                                                 style={styles.loadMoreTodoBtn}
-                                                onPress={() =>
-                                                    setVisibleCount((prev) =>
-                                                        Math.min(
-                                                            prev + TODO_PAGE_SIZE,
-                                                            todos.length,
-                                                        ),
-                                                    )
-                                                }
+                                                onPress={handleLoadMoreTodos}
                                             >
                                                 <Text
                                                     style={
@@ -503,66 +476,9 @@ export default function TodoListScreen() {
                                                     tersisa)
                                                 </Text>
                                             </Pressable>
-                                        ) : null
+                                        ) : undefined
                                     }
-                                    renderItem={({ item: todo }) => (
-                                        <View
-                                            style={[
-                                                styles.todoCard,
-                                                todo.completed &&
-                                                    styles.todoCardCompleted,
-                                            ]}
-                                        >
-                                            {/* FITUR 04: CENTANG TUGAS (TOGGLE PATCH) */}
-                                            <Pressable
-                                                style={styles.todoCheckArea}
-                                                onPress={() =>
-                                                    handleToggleTodo(todo)
-                                                }
-                                            >
-                                                <View
-                                                    style={[
-                                                        styles.checkbox,
-                                                        todo.completed &&
-                                                            styles.checkboxChecked,
-                                                    ]}
-                                                >
-                                                    {todo.completed && (
-                                                        <CheckmarkIcon
-                                                            size={14}
-                                                            color="#10B981"
-                                                        />
-                                                    )}
-                                                </View>
-
-                                                <Text
-                                                    style={[
-                                                        styles.todoTitle,
-                                                        todo.completed &&
-                                                            styles.todoTitleCompleted,
-                                                    ]}
-                                                    numberOfLines={2}
-                                                >
-                                                    {todo.title}
-                                                </Text>
-                                            </Pressable>
-
-                                            {/* HAPUS TUGAS (TEMPAT SAMPAH) */}
-                                            <Pressable
-                                                style={styles.deleteBtn}
-                                                onPress={() =>
-                                                    handleDeleteTodo(todo.id)
-                                                }
-                                                hitSlop={8}
-                                                accessibilityLabel="Hapus tugas"
-                                            >
-                                                <TrashIcon
-                                                    size={18}
-                                                    color="#0D9488"
-                                                />
-                                            </Pressable>
-                                        </View>
-                                    )}
+                                    renderItem={renderTodoItem}
                                 />
                             )}
                     </View>

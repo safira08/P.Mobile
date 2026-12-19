@@ -35,6 +35,7 @@ import React, {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -258,7 +259,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [lastPersistedAt, setLastPersistedAt] = useState<string | null>(null);
 
   // [WEEK 12 - TASK 03] Status & Log App Lifecycle (React Native AppState)
-  const initialAppState: AppStateStatus = AppState.currentState ?? 'active';
+  const rawCurrentAppState = AppState.currentState;
+  const initialAppState: AppStateStatus =
+    rawCurrentAppState === 'active' ||
+    rawCurrentAppState === 'background' ||
+    rawCurrentAppState === 'inactive'
+      ? rawCurrentAppState
+      : 'active';
   const [appState, setAppState] = useState<AppStateStatus>(initialAppState);
   const [previousAppState, setPreviousAppState] = useState<AppStateStatus>(initialAppState);
   const [lastBackgroundAt, setLastBackgroundAt] = useState<string | null>(null);
@@ -514,42 +521,45 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [syncProfileToAccountsDb]);
 
   // ── Register ──────────────────────────────────────────────────────
-  const register = ({
-    nim,
-    nama,
-    email,
-    password,
-  }: {
-    nim: string;
-    nama: string;
-    email: string;
-    password: string;
-  }): RegisterResult => {
-    const exists = accountsDb.current.find((acc) => acc.nim === nim);
-    if (exists) {
-      return { success: false, error: 'Nomor Mahasiswa ini sudah terdaftar. Silakan masuk.' };
-    }
+  const register = useCallback(
+    ({
+      nim,
+      nama,
+      email,
+      password,
+    }: {
+      nim: string;
+      nama: string;
+      email: string;
+      password: string;
+    }): RegisterResult => {
+      const exists = accountsDb.current.find((acc) => acc.nim === nim);
+      if (exists) {
+        return { success: false, error: 'Nomor Mahasiswa ini sudah terdaftar. Silakan masuk.' };
+      }
 
-    const semester = deriveSemesterFromNim(nim);
-    const jurusan = deriveJurusanFromNim(nim);
+      const semester = deriveSemesterFromNim(nim);
+      const jurusan = deriveJurusanFromNim(nim);
 
-    accountsDb.current = [
-      ...accountsDb.current,
-      {
-        nim,
-        passwordHash: simpleHash(password),
-        nama: nama.trim(),
-        semester,
-        jurusan,
-        email: email.trim().toLowerCase(),
-      },
-    ];
+      accountsDb.current = [
+        ...accountsDb.current,
+        {
+          nim,
+          passwordHash: simpleHash(password),
+          nama: nama.trim(),
+          semester,
+          jurusan,
+          email: email.trim().toLowerCase(),
+        },
+      ];
 
-    return { success: true };
-  };
+      return { success: true };
+    },
+    []
+  );
 
   // ── Login ─────────────────────────────────────────────────────────
-  const login = (nim: string, password: string): LoginResult => {
+  const login = useCallback((nim: string, password: string): LoginResult => {
     const account = accountsDb.current.find((acc) => acc.nim === nim);
 
     if (!account || account.passwordHash !== simpleHash(password)) {
@@ -580,10 +590,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       });
 
     return { success: true, user: userData };
-  };
+  }, []);
 
   // ── Logout ────────────────────────────────────────────────────────
-  const logout = () => {
+  const logout = useCallback(() => {
     setUser(null);
     latestUserRef.current = null;
     setHasActiveSession(false);
@@ -592,75 +602,81 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     clearSessionOnLogout().catch((err) => {
       console.warn('[StatePersistence] Gagal membersihkan sesi saat logout:', err);
     });
-  };
+  }, []);
 
   // ── [WEEK 11 - TASK 01 & WEEK 12 - TASK 02] Update Profil Global + AsyncStorage ──
   // Digunakan di Profile & Settings; perubahan langsung tersinkron & tersimpan permanen.
-  const updateUserProfile = (updates: UpdateUserProfilePayload) => {
-    const currentUser = latestUserRef.current;
-    if (!currentUser) {
-      return;
-    }
+  const updateUserProfile = useCallback(
+    (updates: UpdateUserProfilePayload) => {
+      const currentUser = latestUserRef.current;
+      if (!currentUser) {
+        return;
+      }
 
-    const nextNama =
-      typeof updates.nama === 'string' && updates.nama.trim().length > 0
-        ? updates.nama.trim()
-        : currentUser.nama;
-    const nextJurusan =
-      typeof updates.jurusan === 'string' && updates.jurusan.trim().length > 0
-        ? updates.jurusan.trim()
-        : currentUser.jurusan;
-    const nextSemester =
-      typeof updates.semester === 'string' && updates.semester.trim().length > 0
-        ? updates.semester.trim()
-        : currentUser.semester;
-    const nextEmail =
-      typeof updates.email === 'string' && updates.email.trim().length > 0
-        ? updates.email.trim().toLowerCase()
-        : currentUser.email;
-    const nextProfileImageUri =
-      updates.profileImageUri !== undefined
-        ? updates.profileImageUri
-        : currentUser.profileImageUri;
+      const nextNama =
+        typeof updates.nama === 'string' && updates.nama.trim().length > 0
+          ? updates.nama.trim()
+          : currentUser.nama;
+      const nextJurusan =
+        typeof updates.jurusan === 'string' && updates.jurusan.trim().length > 0
+          ? updates.jurusan.trim()
+          : currentUser.jurusan;
+      const nextSemester =
+        typeof updates.semester === 'string' && updates.semester.trim().length > 0
+          ? updates.semester.trim()
+          : currentUser.semester;
+      const nextEmail =
+        typeof updates.email === 'string' && updates.email.trim().length > 0
+          ? updates.email.trim().toLowerCase()
+          : currentUser.email;
+      const nextProfileImageUri =
+        updates.profileImageUri !== undefined
+          ? updates.profileImageUri
+          : currentUser.profileImageUri;
 
-    const updatedUser: UserData = {
-      ...currentUser,
-      nama: nextNama,
-      jurusan: nextJurusan,
-      semester: nextSemester,
-      email: nextEmail,
-      profileImageUri: nextProfileImageUri,
-    };
+      const updatedUser: UserData = {
+        ...currentUser,
+        nama: nextNama,
+        jurusan: nextJurusan,
+        semester: nextSemester,
+        email: nextEmail,
+        profileImageUri: nextProfileImageUri,
+      };
 
-    const updatedTimestamp = new Date().toLocaleTimeString('id-ID', {
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-    });
-
-    setUser(updatedUser);
-    latestUserRef.current = updatedUser;
-    syncProfileToAccountsDb(updatedUser);
-    setLastProfileUpdatedAt(updatedTimestamp);
-    latestProfileUpdatedAtRef.current = updatedTimestamp;
-
-    // [WEEK 12 - TASK 02] Simpan profil terbaru ke AsyncStorage agar pulih setelah restart
-    savePersistedUserProfile(updatedUser, updatedTimestamp)
-      .then((savedAt) => {
-        setLastPersistedAt(savedAt);
-        setHasPersistedData(true);
-      })
-      .catch((err) => {
-        console.warn('[StatePersistence] Gagal menyimpan perubahan profil:', err);
+      const updatedTimestamp = new Date().toLocaleTimeString('id-ID', {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
       });
-  };
 
-  const updateProfilePhoto = (uri: string) => {
-    updateUserProfile({ profileImageUri: uri });
-  };
+      setUser(updatedUser);
+      latestUserRef.current = updatedUser;
+      syncProfileToAccountsDb(updatedUser);
+      setLastProfileUpdatedAt(updatedTimestamp);
+      latestProfileUpdatedAtRef.current = updatedTimestamp;
+
+      // [WEEK 12 - TASK 02] Simpan profil terbaru ke AsyncStorage agar pulih setelah restart
+      savePersistedUserProfile(updatedUser, updatedTimestamp)
+        .then((savedAt) => {
+          setLastPersistedAt(savedAt);
+          setHasPersistedData(true);
+        })
+        .catch((err) => {
+          console.warn('[StatePersistence] Gagal menyimpan perubahan profil:', err);
+        });
+    },
+    [syncProfileToAccountsDb]
+  );
+
+  const updateProfilePhoto = useCallback(
+    (uri: string) => {
+      updateUserProfile({ profileImageUri: uri });
+    },
+    [updateUserProfile]
+  );
 
   // ── [WEEK 11 - TASK 01 & WEEK 12 - TASK 02] Update Preferensi Global + AsyncStorage ──
-  const updatePreferences = (updates: Partial<UserPreferences>) => {
+  const updatePreferences = useCallback((updates: Partial<UserPreferences>) => {
     const nextPreferences: UserPreferences = {
       ...latestPreferencesRef.current,
       ...updates,
@@ -678,7 +694,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .catch((err) => {
         console.warn('[StatePersistence] Gagal menyimpan preferensi:', err);
       });
-  };
+  }, []);
 
   // ── [WEEK 12 - TASK 02] Simpan eksplisit seluruh persistent state ke AsyncStorage ──
   const persistStateNow = useCallback(async (): Promise<boolean> => {
@@ -721,40 +737,66 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [syncProfileToAccountsDb]);
 
-  return (
-    <AuthContext.Provider
-      value={{
-        user,
-        preferences,
-        lastProfileUpdatedAt,
-        isHydrated,
-        hydrationStatus,
-        hasPersistedData,
-        hasActiveSession,
-        lastPersistedAt,
-        appState,
-        previousAppState,
-        lastBackgroundAt,
-        lastForegroundAt,
-        backgroundCount,
-        lastLifecycleAction,
-        lifecycleEvents,
-        isLifecycleListenerActive,
-        login,
-        logout,
-        updateProfilePhoto,
-        updateUserProfile,
-        updatePreferences,
-        persistStateNow,
-        rehydrateFromStorage,
-        clearPersistedState,
-        register,
-        isLoggedIn: user !== null,
-      }}
-    >
-      {children}
-    </AuthContext.Provider>
+  // [WEEK 13 - TASK 02] Memoize object value AuthContext agar consumer tidak re-render sia-sia
+  const contextValue = useMemo<AuthContextType>(
+    () => ({
+      user,
+      preferences,
+      lastProfileUpdatedAt,
+      isHydrated,
+      hydrationStatus,
+      hasPersistedData,
+      hasActiveSession,
+      lastPersistedAt,
+      appState,
+      previousAppState,
+      lastBackgroundAt,
+      lastForegroundAt,
+      backgroundCount,
+      lastLifecycleAction,
+      lifecycleEvents,
+      isLifecycleListenerActive,
+      login,
+      logout,
+      updateProfilePhoto,
+      updateUserProfile,
+      updatePreferences,
+      persistStateNow,
+      rehydrateFromStorage,
+      clearPersistedState,
+      register,
+      isLoggedIn: user !== null,
+    }),
+    [
+      user,
+      preferences,
+      lastProfileUpdatedAt,
+      isHydrated,
+      hydrationStatus,
+      hasPersistedData,
+      hasActiveSession,
+      lastPersistedAt,
+      appState,
+      previousAppState,
+      lastBackgroundAt,
+      lastForegroundAt,
+      backgroundCount,
+      lastLifecycleAction,
+      lifecycleEvents,
+      isLifecycleListenerActive,
+      login,
+      logout,
+      updateProfilePhoto,
+      updateUserProfile,
+      updatePreferences,
+      persistStateNow,
+      rehydrateFromStorage,
+      clearPersistedState,
+      register,
+    ]
   );
+
+  return <AuthContext.Provider value={contextValue}>{children}</AuthContext.Provider>;
 }
 
 // ==========================================
