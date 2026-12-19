@@ -275,6 +275,76 @@ export default function UnggahScreen({
   const [draftNotice, setDraftNotice] = useState<string | null>(null);
   const hasRestoredDraftRef = useRef<boolean>(false);
 
+  // Refs untuk cleanup timer, AbortController upload, input DOM Web, dan blob URL
+  const isMountedRef = useRef<boolean>(true);
+  const pendingTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
+  const pendingWebInputsRef = useRef<Set<HTMLInputElement>>(new Set());
+  const uploadAbortControllerRef = useRef<AbortController | null>(null);
+  const ownedBlobUrlsRef = useRef<Set<string>>(new Set());
+
+  const revokeBlobUrlIfOwned = (uri?: string | null) => {
+    if (
+      Platform.OS === 'web' &&
+      uri &&
+      uri.startsWith('blob:') &&
+      ownedBlobUrlsRef.current.has(uri) &&
+      typeof URL !== 'undefined' &&
+      typeof URL.revokeObjectURL === 'function'
+    ) {
+      URL.revokeObjectURL(uri);
+      ownedBlobUrlsRef.current.delete(uri);
+    }
+  };
+
+  const registerOwnedBlobUrl = (uri?: string | null) => {
+    if (Platform.OS === 'web' && uri && uri.startsWith('blob:')) {
+      ownedBlobUrlsRef.current.add(uri);
+    }
+  };
+
+  const releaseBlobUrlOwnership = (uri?: string | null) => {
+    if (uri) {
+      ownedBlobUrlsRef.current.delete(uri);
+    }
+  };
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    const timers = pendingTimersRef.current;
+    const webInputs = pendingWebInputsRef.current;
+    const ownedBlobs = ownedBlobUrlsRef.current;
+
+    return () => {
+      isMountedRef.current = false;
+
+      uploadAbortControllerRef.current?.abort();
+      uploadAbortControllerRef.current = null;
+
+      timers.forEach((timerId) => clearTimeout(timerId));
+      timers.clear();
+
+      if (typeof document !== 'undefined') {
+        webInputs.forEach((inputEl) => {
+          if (document.body.contains(inputEl)) {
+            document.body.removeChild(inputEl);
+          }
+        });
+      }
+      webInputs.clear();
+
+      if (
+        Platform.OS === 'web' &&
+        typeof URL !== 'undefined' &&
+        typeof URL.revokeObjectURL === 'function'
+      ) {
+        ownedBlobs.forEach((blobUrl) => {
+          URL.revokeObjectURL(blobUrl);
+        });
+      }
+      ownedBlobs.clear();
+    };
+  }, []);
+
   // State Status Unggah & Feedback Modal
   const [isUploading, setIsUploading] = useState<boolean>(false);
   const [showSuccessModal, setShowSuccessModal] = useState<boolean>(false);
@@ -350,12 +420,17 @@ export default function UnggahScreen({
   // =========================================================================
   useEffect(() => {
     let isCancelled = false;
+    const controller = new AbortController();
 
     const fetchInitialData = async () => {
       try {
         const [responseMK, responseSemester] = await Promise.all([
-          fetch('https://jsonplaceholder.typicode.com/posts?_limit=6'),
-          fetch('https://jsonplaceholder.typicode.com/albums?_limit=8'),
+          fetch('https://jsonplaceholder.typicode.com/posts?_limit=6', {
+            signal: controller.signal,
+          }),
+          fetch('https://jsonplaceholder.typicode.com/albums?_limit=8', {
+            signal: controller.signal,
+          }),
         ]);
 
         if (!responseMK.ok || !responseSemester.ok) {
@@ -365,7 +440,7 @@ export default function UnggahScreen({
         const rawDataMK: MataKuliahDTO[] = await responseMK.json();
         const rawDataSemester: SemesterDTO[] = await responseSemester.json();
 
-        if (isCancelled) return;
+        if (isCancelled || controller.signal.aborted) return;
 
         // DTO Parsing Mata Kuliah
         const parsedListMK: string[] = Array.isArray(rawDataMK) && rawDataMK.length > 0
@@ -394,9 +469,11 @@ export default function UnggahScreen({
           setSemester((prev) => prev || parsedListSem[4] || parsedListSem[0]);
         }
       } catch (error: any) {
+        if (error?.name === 'AbortError' || isCancelled || controller.signal.aborted) {
+          return;
+        }
         console.warn('GET API Error (Fallback diaktifkan):', error?.message);
         // FALLBACK DATA: Jika API gagal/error, langsung set state menggunakan data default agar UI tidak error
-        if (isCancelled) return;
         setListMataKuliah(FALLBACK_MATA_KULIAH);
         setListSemester(FALLBACK_SEMESTER);
         if (!hasRestoredDraftRef.current) {
@@ -408,7 +485,7 @@ export default function UnggahScreen({
           setSemester((prev) => prev || FALLBACK_SEMESTER[4]);
         }
       } finally {
-        if (!isCancelled) {
+        if (!isCancelled && !controller.signal.aborted) {
           setIsLoadingInitialData(false);
         }
       }
@@ -418,6 +495,7 @@ export default function UnggahScreen({
 
     return () => {
       isCancelled = true;
+      controller.abort();
     };
   }, [initialCourse]);
 
@@ -427,6 +505,8 @@ export default function UnggahScreen({
     if (Platform.OS === 'web' || !Accelerometer || !isAppActive) {
       return;
     }
+
+    let shakeTimer: ReturnType<typeof setTimeout> | null = null;
 
     const subscription = Accelerometer.addListener((sensorData) => {
       setAccelerometerData(sensorData);
@@ -444,17 +524,35 @@ export default function UnggahScreen({
         setShakeCount((prev) => prev + 1);
         Vibration.vibrate(250);
 
-        setTimeout(() => setShakeDetected(false), 500);
+        if (shakeTimer) {
+          clearTimeout(shakeTimer);
+        }
+        shakeTimer = setTimeout(() => {
+          shakeTimer = null;
+          if (isMountedRef.current) {
+            setShakeDetected(false);
+          }
+        }, 500);
       }
     });
 
     return () => {
       subscription.remove();
+      if (shakeTimer) {
+        clearTimeout(shakeTimer);
+        shakeTimer = null;
+      }
     };
   }, [isAppActive]);
 
   const updateSelectedFile = (nextFile: UploadFilePayload) => {
-    setFile(nextFile);
+    registerOwnedBlobUrl(nextFile.uri);
+    setFile((prevFile) => {
+      if (prevFile.uri !== nextFile.uri) {
+        revokeBlobUrlIfOwned(prevFile.uri);
+      }
+      return nextFile;
+    });
   };
 
   const buildWebFilePayload = async (pickedFile: File): Promise<UploadFilePayload> => {
@@ -510,17 +608,32 @@ export default function UnggahScreen({
       }
 
       const nextFile = await buildWebFilePayload(pickedFile);
+      if (!isMountedRef.current) {
+        if (
+          Platform.OS === 'web' &&
+          nextFile.uri.startsWith('blob:') &&
+          typeof URL !== 'undefined' &&
+          typeof URL.revokeObjectURL === 'function'
+        ) {
+          URL.revokeObjectURL(nextFile.uri);
+        }
+        return;
+      }
       updateSelectedFile(nextFile);
       input.value = '';
     };
 
+    pendingWebInputsRef.current.add(input);
     document.body.appendChild(input);
     input.click();
-    setTimeout(() => {
+    const timerId = setTimeout(() => {
+      pendingTimersRef.current.delete(timerId);
+      pendingWebInputsRef.current.delete(input);
       if (document.body.contains(input)) {
         document.body.removeChild(input);
       }
     }, 1000);
+    pendingTimersRef.current.add(timerId);
   };
 
   const handlePermissionRequest = async (mode: 'camera' | 'gallery') => {
@@ -582,7 +695,7 @@ export default function UnggahScreen({
     }
 
     const hasPermission = await handlePermissionRequest('gallery');
-    if (!hasPermission) return;
+    if (!hasPermission || !isMountedRef.current) return;
 
     try {
       const result = await ImagePicker.launchImageLibraryAsync({
@@ -592,12 +705,15 @@ export default function UnggahScreen({
         aspect: [4, 3],
       });
 
+      if (!isMountedRef.current) return;
       if (!result.canceled && result.assets?.[0]) {
         setPickedAsset(result.assets[0]);
       }
     } catch (error) {
-      Alert.alert('Gagal Memilih Foto', 'Foto dari galeri tidak dapat diproses saat ini.');
-      console.warn('Gallery pick failed:', error);
+      if (isMountedRef.current) {
+        Alert.alert('Gagal Memilih Foto', 'Foto dari galeri tidak dapat diproses saat ini.');
+        console.warn('Gallery pick failed:', error);
+      }
     }
   };
 
@@ -608,7 +724,7 @@ export default function UnggahScreen({
     }
 
     const hasPermission = await handlePermissionRequest('camera');
-    if (!hasPermission) return;
+    if (!hasPermission || !isMountedRef.current) return;
 
     try {
       const result = await ImagePicker.launchCameraAsync({
@@ -618,12 +734,15 @@ export default function UnggahScreen({
         mediaTypes: ['images'],
       });
 
+      if (!isMountedRef.current) return;
       if (!result.canceled && result.assets?.[0]) {
         setPickedAsset(result.assets[0]);
       }
     } catch (error) {
-      Alert.alert('Gagal Mengambil Foto', 'Kamera tidak dapat digunakan saat ini.');
-      console.warn('Camera capture failed:', error);
+      if (isMountedRef.current) {
+        Alert.alert('Gagal Mengambil Foto', 'Kamera tidak dapat digunakan saat ini.');
+        console.warn('Camera capture failed:', error);
+      }
     }
   };
 
@@ -663,8 +782,8 @@ export default function UnggahScreen({
 
           const objectUrl = URL.createObjectURL(pickedFile);
 
-          // Update state file PDF secara reaktif
-          setFile({
+          // Update state file PDF secara reaktif & bersihkan blob URL lama jika ada
+          updateSelectedFile({
             uri: objectUrl,
             name: pickedFile.name,
             type: 'application/pdf',
@@ -674,13 +793,17 @@ export default function UnggahScreen({
         }
       };
 
+      pendingWebInputsRef.current.add(input);
       document.body.appendChild(input);
       input.click();
-      setTimeout(() => {
+      const timerId = setTimeout(() => {
+        pendingTimersRef.current.delete(timerId);
+        pendingWebInputsRef.current.delete(input);
         if (document.body.contains(input)) {
           document.body.removeChild(input);
         }
       }, 1000);
+      pendingTimersRef.current.add(timerId);
     } else {
       // Dialog Alternatif pada Mobile
       Alert.alert(
@@ -760,6 +883,9 @@ export default function UnggahScreen({
 
     // 2. Set isUploading = true untuk mengaktifkan loading spinner & disable tombol
     setIsUploading(true);
+    uploadAbortControllerRef.current?.abort();
+    const uploadController = new AbortController();
+    uploadAbortControllerRef.current = uploadController;
 
     try {
       // 3. Susun FormData dengan struktur payload sesuai spesifikasi
@@ -788,6 +914,7 @@ export default function UnggahScreen({
       const response = await fetch('https://jsonplaceholder.typicode.com/posts', {
         method: 'POST',
         body: formData,
+        signal: uploadController.signal,
       });
 
       if (!response.ok) {
@@ -795,6 +922,7 @@ export default function UnggahScreen({
       }
 
       const result = await response.json();
+      if (!isMountedRef.current || uploadController.signal.aborted) return;
       console.log('Upload berhasil ke Mock API JSONPlaceholder:', result);
 
       // Susun objek catatan baru hasil API POST
@@ -828,7 +956,14 @@ export default function UnggahScreen({
       setCreatedNoteResult(newNoteItem);
 
       // Delay visual singkat (~800ms) agar transisi loading spinner terlihat jelas
-      await new Promise((resolve) => setTimeout(resolve, 800));
+      await new Promise<void>((resolve) => {
+        const timerId = setTimeout(() => {
+          pendingTimersRef.current.delete(timerId);
+          resolve();
+        }, 800);
+        pendingTimersRef.current.add(timerId);
+      });
+      if (!isMountedRef.current || uploadController.signal.aborted) return;
 
       // 5. Sukses: Picu Push Notification (Week 10) & tampilkan showSuccessModal
       try {
@@ -836,6 +971,7 @@ export default function UnggahScreen({
       } catch (notifErr) {
         console.log('Notifikasi unggah dilewati:', notifErr);
       }
+      if (!isMountedRef.current || uploadController.signal.aborted) return;
       setShowSuccessModal(true);
       setDraftNotice(null);
       hasRestoredDraftRef.current = false;
@@ -854,6 +990,9 @@ export default function UnggahScreen({
       if (listMataKuliah.length > 0) setMataKuliah(listMataKuliah[0]);
       if (listSemester.length > 0) setSemester(listSemester[4] || listSemester[0]);
     } catch (err: any) {
+      if (err?.name === 'AbortError' || uploadController.signal.aborted || !isMountedRef.current) {
+        return;
+      }
       console.warn('POST API Upload Error (Fallback Sukses diaktifkan):', err?.message);
       // Fallback Data: jika koneksi internet klien terputus, tetap berikan UX sukses
       const fallbackNoteItem = {
@@ -889,22 +1028,29 @@ export default function UnggahScreen({
       } catch (notifErr) {
         console.log('Notifikasi fallback dilewati:', notifErr);
       }
-      setShowSuccessModal(true);
-      setDraftNotice(null);
-      hasRestoredDraftRef.current = false;
-      void clearUploadDraft();
-      setJudulCatatan('');
-      setDeskripsi('');
-      setTingkatKesulitan('Tingkat Dasar');
-      setFile({
-        uri: 'file:///simak/storage/documents/catatan_kuliah.pdf',
-        name: 'catatan_kuliah_lengkap.pdf',
-        type: 'application/pdf',
-        size: '2.4 MB',
-      });
+      if (isMountedRef.current) {
+        setShowSuccessModal(true);
+        setDraftNotice(null);
+        hasRestoredDraftRef.current = false;
+        void clearUploadDraft();
+        setJudulCatatan('');
+        setDeskripsi('');
+        setTingkatKesulitan('Tingkat Dasar');
+        setFile({
+          uri: 'file:///simak/storage/documents/catatan_kuliah.pdf',
+          name: 'catatan_kuliah_lengkap.pdf',
+          type: 'application/pdf',
+          size: '2.4 MB',
+        });
+      }
     } finally {
+      if (uploadAbortControllerRef.current === uploadController) {
+        uploadAbortControllerRef.current = null;
+      }
       // Matikan status isUploading
-      setIsUploading(false);
+      if (isMountedRef.current) {
+        setIsUploading(false);
+      }
     }
   };
 
@@ -1254,6 +1400,8 @@ export default function UnggahScreen({
               onPress={() => {
                 setShowSuccessModal(false);
                 if (onSuccess) {
+                  releaseBlobUrlOwnership(createdNoteResult?.fileUri);
+                  releaseBlobUrlOwnership(createdNoteResult?.imageUrl);
                   onSuccess(createdNoteResult);
                 } else {
                   onClose?.();

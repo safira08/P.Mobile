@@ -71,16 +71,49 @@ export default function LokasiScreen() {
   const [currentAddress, setCurrentAddress] = useState<string>('Mendeteksi alamat perangkat...');
   const [mapLayerType, setMapLayerType] = useState<'standard' | 'hybrid'>('standard');
   const locationSubscription = useRef<Location.LocationSubscription | null>(null);
+  const isMountedRef = useRef<boolean>(true);
+  const gpsRequestIdRef = useRef<number>(0);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      gpsRequestIdRef.current += 1;
+      if (locationSubscription.current) {
+        locationSubscription.current.remove();
+        locationSubscription.current = null;
+      }
+    };
+  }, []);
+
+  // Fungsi utilitas menggeser peta ke koordinat tertentu
+  const panToCoordinates = useCallback((lat: number, lng: number, delta = 0.0035) => {
+    if (mapRef.current && typeof mapRef.current.animateToRegion === 'function') {
+      mapRef.current.animateToRegion(
+        {
+          latitude: lat,
+          longitude: lng,
+          latitudeDelta: delta,
+          longitudeDelta: delta,
+        },
+        600
+      );
+    }
+  }, []);
 
   // -----------------------------------------------------------------------
   // INISIALISASI & PEMBACAAN KOORDINAT GPS DEVICE PENGGUNA
   // -----------------------------------------------------------------------
   const initGpsLocation = useCallback(async () => {
+    const requestId = ++gpsRequestIdRef.current;
+    const isStale = () => !isMountedRef.current || gpsRequestIdRef.current !== requestId;
+
     setIsLoadingGps(true);
 
     // 1. Coba baca koordinat device yang sebelumnya tersimpan saat login
     try {
       const saved = await getSavedDeviceLocation();
+      if (isStale()) return;
       if (saved && saved.latitude && saved.longitude) {
         setUserCoords({
           latitude: saved.latitude,
@@ -88,6 +121,7 @@ export default function LokasiScreen() {
           accuracy: saved.accuracy,
         });
         const addr = await performReverseGeocode(saved.latitude, saved.longitude);
+        if (isStale()) return;
         setCurrentAddress(addr);
       }
     } catch (e) {
@@ -96,6 +130,7 @@ export default function LokasiScreen() {
 
     // 2. Minta izin akses lokasi foreground GPS
     const granted = await requestGpsPermission();
+    if (isStale()) return;
     setHasPermission(granted);
 
     if (!granted) {
@@ -113,15 +148,18 @@ export default function LokasiScreen() {
       const position = await Location.getCurrentPositionAsync({
         accuracy: Location.Accuracy.Balanced,
       });
+      if (isStale()) return;
 
       const { latitude, longitude, accuracy } = position.coords;
       setUserCoords({ latitude, longitude, accuracy });
 
       // Simpan koordinat device terkini
       await saveDeviceLocation(latitude, longitude, accuracy);
+      if (isStale()) return;
 
       // Terjemahkan koordinat menjadi nama lokasi / alamat asli via Reverse Geocoding
       const addr = await performReverseGeocode(latitude, longitude);
+      if (isStale()) return;
       setCurrentAddress(addr);
 
       // Geser peta ke posisi device
@@ -129,24 +167,11 @@ export default function LokasiScreen() {
     } catch (error) {
       console.warn('Gagal membaca sensor GPS langsung:', error);
     } finally {
-      setIsLoadingGps(false);
+      if (!isStale()) {
+        setIsLoadingGps(false);
+      }
     }
-  }, []);
-
-  // Fungsi utilitas menggeser peta ke koordinat tertentu
-  const panToCoordinates = (lat: number, lng: number, delta = 0.0035) => {
-    if (mapRef.current && typeof mapRef.current.animateToRegion === 'function') {
-      mapRef.current.animateToRegion(
-        {
-          latitude: lat,
-          longitude: lng,
-          latitudeDelta: delta,
-          longitudeDelta: delta,
-        },
-        600
-      );
-    }
-  };
+  }, [panToCoordinates]);
 
   // -----------------------------------------------------------------------
   // WATCH POSITION: MEMPERBARUI LOKASI OTOMATIS SAAT DEVICE BERGERAK
@@ -160,9 +185,10 @@ export default function LokasiScreen() {
       try {
         if (locationSubscription.current) {
           locationSubscription.current.remove();
+          locationSubscription.current = null;
         }
 
-        locationSubscription.current = await Location.watchPositionAsync(
+        const subscription = await Location.watchPositionAsync(
           {
             accuracy: Location.Accuracy.Balanced,
             distanceInterval: 10,
@@ -178,6 +204,14 @@ export default function LokasiScreen() {
             }
           }
         );
+
+        // Jika komponen sudah unmount sebelum watchPositionAsync selesai resolve, langsung bersihkan
+        if (!isMounted) {
+          subscription.remove();
+          return;
+        }
+
+        locationSubscription.current = subscription;
       } catch (err) {
         console.warn('Gagal mengaktifkan watchPosition:', err);
       }
@@ -189,12 +223,20 @@ export default function LokasiScreen() {
       isMounted = false;
       if (locationSubscription.current) {
         locationSubscription.current.remove();
+        locationSubscription.current = null;
       }
     };
   }, [hasPermission]);
 
   useEffect(() => {
-    initGpsLocation();
+    const timer = setTimeout(() => {
+      void initGpsLocation();
+    }, 0);
+    return () => {
+      clearTimeout(timer);
+      // Membatalkan permintaan GPS yang sedang berjalan jika komponen unmount
+      gpsRequestIdRef.current += 1;
+    };
   }, [initGpsLocation]);
 
   // -----------------------------------------------------------------------

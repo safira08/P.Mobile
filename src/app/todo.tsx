@@ -9,7 +9,7 @@
  */
 
 import { useRouter } from "expo-router";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
     ActivityIndicator,
     Alert,
@@ -107,10 +107,32 @@ export default function TodoListScreen() {
     const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
     const [visibleCount, setVisibleCount] = useState<number>(TODO_PAGE_SIZE);
 
+    // Refs untuk cleanup AbortController & proteksi state setelah unmount
+    const isMountedRef = useRef<boolean>(true);
+    const fetchAbortControllerRef = useRef<AbortController | null>(null);
+    const activeMutationControllersRef = useRef<Set<AbortController>>(new Set());
+
+    useEffect(() => {
+        isMountedRef.current = true;
+        const mutationControllers = activeMutationControllersRef.current;
+
+        return () => {
+            isMountedRef.current = false;
+            fetchAbortControllerRef.current?.abort();
+            fetchAbortControllerRef.current = null;
+            mutationControllers.forEach((controller) => controller.abort());
+            mutationControllers.clear();
+        };
+    }, []);
+
     // ----------------------------------------------------
     // FITUR 01 & 02: TAMPILKAN DATA API (GET) & LOADING
     // ----------------------------------------------------
     const fetchTodos = useCallback(async (isManualRefresh = false) => {
+        fetchAbortControllerRef.current?.abort();
+        const controller = new AbortController();
+        fetchAbortControllerRef.current = controller;
+
         try {
             if (isManualRefresh) {
                 setRefreshing(true);
@@ -119,12 +141,16 @@ export default function TodoListScreen() {
             }
 
             // JSONPlaceholder supplies task IDs; displayed titles come from the course list.
-            const response = await fetch(`${API_BASE_URL}/todos?_limit=${COURSE_NAMES.length}`);
+            const response = await fetch(`${API_BASE_URL}/todos?_limit=${COURSE_NAMES.length}`, {
+                signal: controller.signal,
+            });
             if (!response.ok) {
                 throw new Error(`Server API status: ${response.status}`);
             }
 
             const data: TodoItem[] = await response.json();
+            if (!isMountedRef.current || controller.signal.aborted) return;
+
             setTodos(
                 data.map((item, index) => ({
                     ...item,
@@ -134,6 +160,9 @@ export default function TodoListScreen() {
                 })),
             );
         } catch (error: any) {
+            if (error?.name === "AbortError" || controller.signal.aborted || !isMountedRef.current) {
+                return;
+            }
             // FITUR 05: ERROR HANDLING DENGAN TRY/CATCH & ALERT
             Alert.alert(
                 "Gagal Memuat Data API",
@@ -142,15 +171,25 @@ export default function TodoListScreen() {
                 [{ text: "Oke" }],
             );
         } finally {
-            setLoading(false);
-            setRefreshing(false);
+            if (fetchAbortControllerRef.current === controller) {
+                fetchAbortControllerRef.current = null;
+                if (isMountedRef.current) {
+                    setLoading(false);
+                    setRefreshing(false);
+                }
+            }
         }
     }, []);
 
     useEffect(() => {
         // Load initial tasks so the screen can show its loading indicator.
         // eslint-disable-next-line react-hooks/set-state-in-effect
-        fetchTodos();
+        void fetchTodos();
+
+        return () => {
+            fetchAbortControllerRef.current?.abort();
+            fetchAbortControllerRef.current = null;
+        };
     }, [fetchTodos]);
 
     // ----------------------------------------------------
@@ -178,6 +217,9 @@ export default function TodoListScreen() {
             return;
         }
 
+        const controller = new AbortController();
+        activeMutationControllersRef.current.add(controller);
+
         try {
             setIsSubmitting(true);
             Keyboard.dismiss();
@@ -193,6 +235,7 @@ export default function TodoListScreen() {
                     completed: false,
                     userId: 1,
                 }),
+                signal: controller.signal,
             });
 
             if (!response.ok) {
@@ -202,6 +245,7 @@ export default function TodoListScreen() {
             }
 
             const createdResponse = await response.json();
+            if (!isMountedRef.current || controller.signal.aborted) return;
 
             // Tambahkan item baru langsung ke bagian teratas daftar
             const newItem: TodoItem = {
@@ -218,12 +262,18 @@ export default function TodoListScreen() {
             // Picu Push Notification untuk tugas kuliah baru (Week 10)
             sendTaskNotification(course, { id: newItem.id }).catch(() => {});
         } catch (error: any) {
+            if (error?.name === "AbortError" || controller.signal.aborted || !isMountedRef.current) {
+                return;
+            }
             Alert.alert(
                 "Gagal Menambah Tugas",
                 error?.message || "Terjadi kesalahan jaringan saat POST data.",
             );
         } finally {
-            setIsSubmitting(false);
+            activeMutationControllersRef.current.delete(controller);
+            if (isMountedRef.current) {
+                setIsSubmitting(false);
+            }
         }
     };
 
@@ -254,6 +304,9 @@ export default function TodoListScreen() {
             }
 
             // 2. Kirim update ke server API via PATCH
+            const controller = new AbortController();
+            activeMutationControllersRef.current.add(controller);
+
             try {
                 // Catatan Penugasan: PATCH /todos/1 (simulasi update status selesai)
                 const targetId = todo.id <= 200 ? todo.id : 1;
@@ -265,11 +318,15 @@ export default function TodoListScreen() {
                     body: JSON.stringify({
                         completed: nextStatus,
                     }),
+                    signal: controller.signal,
                 });
                 if (!response.ok) {
                     throw new Error(`Server API status: ${response.status}`);
                 }
-            } catch {
+            } catch (error: any) {
+                if (error?.name === "AbortError" || controller.signal.aborted || !isMountedRef.current) {
+                    return;
+                }
                 if (!nextStatus) {
                     setTodos((prev) =>
                         prev.map((item) =>
@@ -285,6 +342,8 @@ export default function TodoListScreen() {
                         ? "Tugas tetap dibuka untuk diunggah, tetapi status server gagal diperbarui."
                         : "Gagal memperbarui status ke server API.",
                 );
+            } finally {
+                activeMutationControllersRef.current.delete(controller);
             }
         },
         [router],
@@ -299,13 +358,19 @@ export default function TodoListScreen() {
         setTodos((prev) => prev.filter((item) => item.id !== todoId));
 
         // 2. Kirim request DELETE ke server API di background
+        const controller = new AbortController();
+        activeMutationControllersRef.current.add(controller);
+
         try {
             const targetId = todoId <= 200 ? todoId : 1;
             await fetch(`${API_BASE_URL}/todos/${targetId}`, {
                 method: "DELETE",
+                signal: controller.signal,
             });
         } catch {
             // Mock API tidak memblokir hapus lokal
+        } finally {
+            activeMutationControllersRef.current.delete(controller);
         }
     }, []);
 

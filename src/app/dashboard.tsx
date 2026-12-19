@@ -35,7 +35,7 @@ import NetInfo, { NetInfoState } from '@react-native-community/netinfo';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Image as ExpoImage } from 'expo-image';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -797,6 +797,73 @@ export default function DashboardScreen() {
   const isDarkTheme = preferences.theme === 'Gelap';
   const [isProfileMediaPickerVisible, setIsProfileMediaPickerVisible] = useState(false);
 
+  // Refs untuk cleanup async effect, AbortController, timer, input DOM, dan blob URL
+  const isMountedRef = useRef<boolean>(true);
+  const berandaAbortControllerRef = useRef<AbortController | null>(null);
+  const purchaseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
+  const pendingWebInputsRef = useRef<Set<HTMLInputElement>>(new Set());
+  const ownedAvatarBlobUrlsRef = useRef<Set<string>>(new Set());
+
+  const revokeOwnedAvatarBlobUrl = useCallback((uri?: string | null) => {
+    if (
+      Platform.OS === 'web' &&
+      uri &&
+      uri.startsWith('blob:') &&
+      ownedAvatarBlobUrlsRef.current.has(uri) &&
+      typeof URL !== 'undefined' &&
+      typeof URL.revokeObjectURL === 'function'
+    ) {
+      URL.revokeObjectURL(uri);
+      ownedAvatarBlobUrlsRef.current.delete(uri);
+    }
+  }, []);
+
+  const revokeAllOwnedAvatarBlobUrls = useCallback(() => {
+    if (
+      Platform.OS === 'web' &&
+      typeof URL !== 'undefined' &&
+      typeof URL.revokeObjectURL === 'function'
+    ) {
+      ownedAvatarBlobUrlsRef.current.forEach((blobUrl) => {
+        URL.revokeObjectURL(blobUrl);
+      });
+    }
+    ownedAvatarBlobUrlsRef.current.clear();
+  }, []);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    const timers = pendingTimersRef.current;
+    const webInputs = pendingWebInputsRef.current;
+
+    return () => {
+      isMountedRef.current = false;
+
+      berandaAbortControllerRef.current?.abort();
+      berandaAbortControllerRef.current = null;
+
+      if (purchaseTimerRef.current) {
+        clearTimeout(purchaseTimerRef.current);
+        purchaseTimerRef.current = null;
+      }
+
+      timers.forEach((timerId) => clearTimeout(timerId));
+      timers.clear();
+
+      if (typeof document !== 'undefined') {
+        webInputs.forEach((inputEl) => {
+          if (document.body.contains(inputEl)) {
+            document.body.removeChild(inputEl);
+          }
+        });
+      }
+      webInputs.clear();
+
+      revokeAllOwnedAvatarBlobUrls();
+    };
+  }, [revokeAllOwnedAvatarBlobUrls]);
+
   // [WEEK 11 - TASK 01] State lokal untuk modal form Edit Profil (local UI state)
   const [isEditProfileModalVisible, setIsEditProfileModalVisible] = useState(false);
   const [editNamaInput, setEditNamaInput] = useState('');
@@ -857,6 +924,7 @@ export default function DashboardScreen() {
     onForeground: () => {
       NetInfo.fetch()
         .then((state) => {
+          if (!isMountedRef.current) return;
           const offline = !state.isConnected || state.isInternetReachable === false;
           setIsOffline(offline);
         })
@@ -864,6 +932,7 @@ export default function DashboardScreen() {
 
       Location.getForegroundPermissionsAsync()
         .then(({ status }) => {
+          if (!isMountedRef.current) return;
           if (status === 'granted') {
             setLocationPermissionGranted(true);
           }
@@ -873,32 +942,49 @@ export default function DashboardScreen() {
   });
 
   useEffect(() => {
+    let isMounted = true;
+
     const updateConnectionState = (state: NetInfoState) => {
+      if (!isMounted) return;
       const offline = !state.isConnected || state.isInternetReachable === false;
       setIsOffline(offline);
     };
 
-    NetInfo.fetch().then(updateConnectionState);
+    NetInfo.fetch()
+      .then(updateConnectionState)
+      .catch(() => {});
 
     const unsubscribe = NetInfo.addEventListener(updateConnectionState);
-    return () => unsubscribe();
+    return () => {
+      isMounted = false;
+      unsubscribe();
+    };
   }, []);
 
   // Ambil nilai 'user_nim' & 'user_nama' dari AsyncStorage saat dashboard dibuka
   useEffect(() => {
+    let isMounted = true;
+
     const loadStoredUserData = async () => {
       try {
         const savedNim = await AsyncStorage.getItem('user_nim');
         const savedNama = await AsyncStorage.getItem('user_nama');
         const savedAvatar = await AsyncStorage.getItem('profile_avatar_uri');
+        if (!isMounted) return;
         if (savedNim) setStoredNim(savedNim);
         if (savedNama) setStoredNama(savedNama);
         if (savedAvatar) setProfileAvatarUri(savedAvatar);
       } catch (err) {
-        console.error('Gagal mengambil user_nim dari AsyncStorage:', err);
+        if (isMounted) {
+          console.error('Gagal mengambil user_nim dari AsyncStorage:', err);
+        }
       }
     };
-    loadStoredUserData();
+    void loadStoredUserData();
+
+    return () => {
+      isMounted = false;
+    };
   }, []);
 
   // =========================================================================
@@ -913,14 +999,17 @@ export default function DashboardScreen() {
       try {
         await registerForPushNotificationsAsync();
       } catch (err) {
-        console.warn('Inisialisasi Push Notification:', err);
+        if (isMounted) {
+          console.warn('Inisialisasi Push Notification:', err);
+        }
       }
     };
 
-    initPushNotifications();
+    void initPushNotifications();
 
     // 2. Setup Notification Response Listener untuk Deep Linking (Task 03)
     const unsubscribeNotif = setupNotificationResponseListener((screen, data) => {
+      if (!isMounted) return;
       if (screen === 'todo') {
         router.push('/todo');
       } else if (screen === 'beranda') {
@@ -1013,6 +1102,7 @@ export default function DashboardScreen() {
     try {
       // 1. Meminta izin akses lokasi foreground ke OS
       const { status } = await Location.requestForegroundPermissionsAsync();
+      if (!isMountedRef.current) return;
 
       if (status === 'granted') {
         setLocationPermissionGranted(true);
@@ -1021,15 +1111,18 @@ export default function DashboardScreen() {
         const position = await Location.getCurrentPositionAsync({
           accuracy: Location.Accuracy.Balanced,
         });
+        if (!isMountedRef.current) return;
 
         const { latitude, longitude, accuracy } = position.coords;
         setDeviceLocation({ latitude, longitude, accuracy });
 
         // Simpan koordinat terbaru ke penyimpanan lokal
         await saveDeviceLocation(latitude, longitude, accuracy);
+        if (!isMountedRef.current) return;
 
         // 3. Menerjemahkan koordinat menjadi alamat asli tempat pengguna berada
         const address = await performReverseGeocode(latitude, longitude);
+        if (!isMountedRef.current) return;
         setDeviceAddress(address);
 
         Alert.alert(
@@ -1045,9 +1138,13 @@ export default function DashboardScreen() {
         );
       }
     } catch (err) {
-      console.warn('Gagal membaca lokasi:', err);
+      if (isMountedRef.current) {
+        console.warn('Gagal membaca lokasi:', err);
+      }
     } finally {
-      setIsLoadingLocation(false);
+      if (isMountedRef.current) {
+        setIsLoadingLocation(false);
+      }
     }
   };
 
@@ -1060,6 +1157,7 @@ export default function DashboardScreen() {
   /// Fungsi Logout: hapus token & session, lalu redirect ke login
   const handleLogout = async () => {
     try {
+      revokeAllOwnedAvatarBlobUrls();
       setStoredNim('');
       setStoredNama('');
       setProfileAvatarUri(null);
@@ -1086,19 +1184,40 @@ export default function DashboardScreen() {
 
         const compressed = await compressWebImageFile(pickedFile, 'avatar');
         const objectUrl = compressed ? compressed.uri : URL.createObjectURL(pickedFile);
+        if (!isMountedRef.current) {
+          if (
+            objectUrl.startsWith('blob:') &&
+            typeof URL !== 'undefined' &&
+            typeof URL.revokeObjectURL === 'function'
+          ) {
+            URL.revokeObjectURL(objectUrl);
+          }
+          return;
+        }
+        const prevUri = globalAvatarUri;
+        if (objectUrl.startsWith('blob:')) {
+          ownedAvatarBlobUrlsRef.current.add(objectUrl);
+        }
+        if (prevUri && prevUri !== objectUrl) {
+          revokeOwnedAvatarBlobUrl(prevUri);
+        }
         setProfileAvatarUri(objectUrl);
         updateProfilePhoto(objectUrl);
         await AsyncStorage.setItem('profile_avatar_uri', objectUrl);
         input.value = '';
       };
 
+      pendingWebInputsRef.current.add(input);
       document.body.appendChild(input);
       input.click();
-      setTimeout(() => {
+      const timerId = setTimeout(() => {
+        pendingTimersRef.current.delete(timerId);
+        pendingWebInputsRef.current.delete(input);
         if (document.body.contains(input)) {
           document.body.removeChild(input);
         }
       }, 1000);
+      pendingTimersRef.current.add(timerId);
       return;
     }
 
@@ -1174,13 +1293,39 @@ export default function DashboardScreen() {
       if (!pickedMedia) {
         return;
       }
+      if (!isMountedRef.current) {
+        if (
+          Platform.OS === 'web' &&
+          pickedMedia.uri.startsWith('blob:') &&
+          typeof URL !== 'undefined' &&
+          typeof URL.revokeObjectURL === 'function'
+        ) {
+          URL.revokeObjectURL(pickedMedia.uri);
+        }
+        return;
+      }
 
       const hasImageExtension = /\.(avif|gif|jpe?g|png|webp)$/i.test(pickedMedia.name);
       if (!pickedMedia.isImage && !hasImageExtension) {
+        if (
+          Platform.OS === 'web' &&
+          pickedMedia.uri.startsWith('blob:') &&
+          typeof URL !== 'undefined' &&
+          typeof URL.revokeObjectURL === 'function'
+        ) {
+          URL.revokeObjectURL(pickedMedia.uri);
+        }
         showMediaPickerError('Berkas Bukan Gambar', new Error('Pilih berkas gambar untuk foto profil.'));
         return;
       }
 
+      const prevUri = globalAvatarUri;
+      if (Platform.OS === 'web' && pickedMedia.uri.startsWith('blob:')) {
+        ownedAvatarBlobUrlsRef.current.add(pickedMedia.uri);
+      }
+      if (prevUri && prevUri !== pickedMedia.uri) {
+        revokeOwnedAvatarBlobUrl(prevUri);
+      }
       updateProfilePhoto(pickedMedia.uri);
     } catch (error) {
       const title = source === 'camera'
@@ -1344,11 +1489,17 @@ export default function DashboardScreen() {
   // Mengimplementasikan Error Handling, Loading State, Offline State, & Retry
   // =========================================================================
   const fetchBerandaNotes = useCallback(async () => {
+    berandaAbortControllerRef.current?.abort();
+    const controller = new AbortController();
+    berandaAbortControllerRef.current = controller;
+
     setBerandaLoading(true);
     setBerandaError(null);
 
     try {
       const connectionState = await NetInfo.fetch();
+      if (controller.signal.aborted || !isMountedRef.current) return;
+
       const offline = !connectionState.isConnected || connectionState.isInternetReachable === false;
       setIsOffline(offline);
 
@@ -1361,6 +1512,7 @@ export default function DashboardScreen() {
 
       // Ambil token JWT dari AsyncStorage jika ada
       const token = await AsyncStorage.getItem('user_token');
+      if (controller.signal.aborted || !isMountedRef.current) return;
 
       const response = await fetch(
         'https://jsonplaceholder.typicode.com/posts?_limit=4',
@@ -1370,6 +1522,7 @@ export default function DashboardScreen() {
             'Content-Type': 'application/json',
             ...(token ? { Authorization: `Bearer ${token}` } : {}),
           },
+          signal: controller.signal,
         }
       );
 
@@ -1389,6 +1542,7 @@ export default function DashboardScreen() {
       }
 
       await response.json();
+      if (controller.signal.aborted || !isMountedRef.current) return;
 
       // Hilangkan dummy post berbahasa Latin dari placeholder dan tampilkan daftar materi kuliah asli
       setNotes((prev) => {
@@ -1397,6 +1551,14 @@ export default function DashboardScreen() {
       });
       setBerandaError(null);
     } catch (err: unknown) {
+      if (
+        (err instanceof Error && err.name === 'AbortError') ||
+        controller.signal.aborted ||
+        !isMountedRef.current
+      ) {
+        return;
+      }
+
       const rawMessage = err instanceof Error ? err.message : String(err);
       console.warn('GET API Beranda Error:', rawMessage);
       setIsOffline(false);
@@ -1419,7 +1581,12 @@ export default function DashboardScreen() {
         setBerandaError(rawMessage || 'Terjadi kesalahan saat memuat data.');
       }
     } finally {
-      setBerandaLoading(false);
+      if (berandaAbortControllerRef.current === controller) {
+        berandaAbortControllerRef.current = null;
+        if (isMountedRef.current) {
+          setBerandaLoading(false);
+        }
+      }
     }
   }, []);
 
@@ -1428,7 +1595,11 @@ export default function DashboardScreen() {
       void fetchBerandaNotes();
     }, 0);
 
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      berandaAbortControllerRef.current?.abort();
+      berandaAbortControllerRef.current = null;
+    };
   }, [fetchBerandaNotes]);
 
   // ==========================================
@@ -1489,8 +1660,15 @@ export default function DashboardScreen() {
     }
 
     setIsProcessingPayment(true);
+    if (purchaseTimerRef.current) {
+      clearTimeout(purchaseTimerRef.current);
+    }
 
-    setTimeout(() => {
+    const purchasedNote = selectedNoteForPurchase;
+    purchaseTimerRef.current = setTimeout(() => {
+      purchaseTimerRef.current = null;
+      if (!isMountedRef.current) return;
+
       setIsProcessingPayment(false);
 
       if (paymentMethod === 'saldo') {
@@ -1498,7 +1676,6 @@ export default function DashboardScreen() {
       }
 
       // Tandai catatan sebagai telah dibeli & tambah unduhan
-      const purchasedNote = selectedNoteForPurchase;
       setNotes((prevNotes) =>
         prevNotes.map((n) => {
           if (n.id === purchasedNote.id) {
@@ -1519,7 +1696,7 @@ export default function DashboardScreen() {
         return [...prev, { ...purchasedNote, purchased: true }];
       });
 
-      const boughtTitle = selectedNoteForPurchase.title;
+      const boughtTitle = purchasedNote.title;
       const boughtId = purchasedNote.id;
       setSelectedNoteForPurchase(null);
 
