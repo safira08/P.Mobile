@@ -759,7 +759,7 @@ const INITIAL_NOTES: NoteItem[] = [
 ];
 
 // [WEEK 13 - SLIDE 9] Jumlah item per halaman untuk Pagination & Lazy Loading
-const BERANDA_PAGE_SIZE = 4;
+const BERANDA_PAGE_SIZE = 5;
 
 // [WEEK 13 - TASK 02] Hoist data statis mata kuliah agar tidak dialokasikan ulang tiap render
 const COURSES_LIST = [
@@ -791,7 +791,6 @@ export default function DashboardScreen() {
     backgroundCount,
     logout,
     updateProfilePhoto,
-    updateUserProfile,
     updatePreferences,
   } = useAuth();
   const isDarkTheme = preferences.theme === 'Gelap';
@@ -864,13 +863,6 @@ export default function DashboardScreen() {
     };
   }, [revokeAllOwnedAvatarBlobUrls]);
 
-  // [WEEK 11 - TASK 01] State lokal untuk modal form Edit Profil (local UI state)
-  const [isEditProfileModalVisible, setIsEditProfileModalVisible] = useState(false);
-  const [editNamaInput, setEditNamaInput] = useState('');
-  const [editJurusanInput, setEditJurusanInput] = useState('');
-  const [editSemesterInput, setEditSemesterInput] = useState('');
-  const [editEmailInput, setEditEmailInput] = useState('');
-
   // Fallback data akun dari AsyncStorage jika sesi dibuka ulang
   const [storedNim, setStoredNim] = useState<string>('');
   const [storedNama, setStoredNama] = useState<string>('');
@@ -882,40 +874,7 @@ export default function DashboardScreen() {
   const globalDisplayNim = user?.nim || storedNim || '-';
   const globalDisplayJurusan = user?.jurusan || 'S1 Informatika';
   const globalDisplaySemester = user?.semester || 'Semester 5';
-  const globalDisplayEmail = user?.email || '-';
   const globalAvatarUri = user ? (user.profileImageUri ?? null) : profileAvatarUri;
-
-  // [WEEK 11 - TASK 01] Handler membuka & menyimpan perubahan profil ke Global State
-  const handleOpenEditProfileModal = () => {
-    setEditNamaInput(globalDisplayName);
-    setEditJurusanInput(globalDisplayJurusan);
-    setEditSemesterInput(globalDisplaySemester);
-    setEditEmailInput(globalDisplayEmail);
-    setIsEditProfileModalVisible(true);
-  };
-
-  const handleSaveProfileChanges = () => {
-    const trimmedNama = editNamaInput.trim();
-    if (!trimmedNama) {
-      Alert.alert('Nama Wajib Diisi', 'Nama pengguna tidak boleh kosong.');
-      return;
-    }
-
-    // Perbarui sumber Global State tunggal agar Home, Profile, dan Settings langsung sinkron
-    updateUserProfile({
-      nama: trimmedNama,
-      jurusan: editJurusanInput.trim() || globalDisplayJurusan,
-      semester: editSemesterInput.trim() || globalDisplaySemester,
-      email: editEmailInput.trim() || globalDisplayEmail,
-    });
-    setStoredNama(trimmedNama);
-    setIsEditProfileModalVisible(false);
-
-    Alert.alert(
-      'Profil Tersinkronisasi & Disimpan ✓',
-      `Nama profil diubah menjadi "${trimmedNama}".\n\nPerubahan otomatis sinkron ke Beranda & Pengaturan serta disimpan di AsyncStorage agar tetap pulih saat aplikasi dibuka kembali.`
-    );
-  };
 
   // [WEEK 12 - TASK 03] Respons App Lifecycle (AppState) pada Dashboard SIMAK
   // Saat kembali ke foreground, periksa ulang status koneksi & izin lokasi secara halus
@@ -1478,10 +1437,6 @@ export default function DashboardScreen() {
     ]);
   }, []);
 
-  const handlePreviewNote = useCallback((note: NoteItem) => {
-    setViewingDocumentNote(note);
-  }, []);
-
   const keyExtractorNote = useCallback((item: NoteItem) => item.id, []);
 
   // =========================================================================
@@ -1634,12 +1589,10 @@ export default function DashboardScreen() {
       <BerandaNoteCard
         note={item}
         diffConfig={DIFFICULTY_CONFIG[item.difficulty]}
-        isDark={isDarkTheme}
-        onPreview={handlePreviewNote}
         onDownload={handleInitiateDownload}
       />
     ),
-    [isDarkTheme, handlePreviewNote, handleInitiateDownload]
+    [handleInitiateDownload]
   );
 
   const handleConfirmPurchase = () => {
@@ -1751,15 +1704,6 @@ export default function DashboardScreen() {
               <Text style={[styles.profileNim, isDarkTheme && styles.darkTextSecondary]}>NIM: {displayNim}</Text>
               <Text style={[styles.profileMajor, isDarkTheme && styles.darkTextSecondary]}>{displayJurusan} • {displaySemester}</Text>
               <View style={styles.profileActionButtonsRow}>
-                {/* [WEEK 11 - TASK 01] Tombol Edit Profil untuk mengubah Global State */}
-                <Pressable
-                  style={styles.profileEditPrimaryButton}
-                  onPress={handleOpenEditProfileModal}
-                  accessibilityRole="button"
-                  accessibilityLabel="Edit Profil Pengguna"
-                >
-                  <Text style={styles.profileEditPrimaryButtonText}>✏️ Edit Profil</Text>
-                </Pressable>
                 <Pressable style={styles.profileEditButton} onPress={() => setIsProfileMediaPickerVisible(true)}>
                   <Text style={styles.profileEditButtonText}>Ubah foto</Text>
                 </Pressable>
@@ -2063,8 +2007,6 @@ export default function DashboardScreen() {
             userBalance={userBalance}
             searchQuery={searchQuery}
             difficultyFilter={difficultyFilter}
-            visibleCount={paginatedNotes.length}
-            totalCount={filteredNotes.length}
             isDarkTheme={isDarkTheme}
             onTopUpPress={handleTopUpBalance}
             onSearchChange={handleSearchChange}
@@ -2080,19 +2022,13 @@ export default function DashboardScreen() {
           </View>
         }
         ListFooterComponent={
-          filteredNotes.length > 0 ? (
+          hasMoreNotes ? (
             <View style={styles.paginationFooter}>
-              {hasMoreNotes ? (
-                <Pressable style={styles.loadMoreBtn} onPress={handleLoadMoreNotes}>
-                  <Text style={styles.loadMoreBtnText}>
-                    Muat Lebih Banyak ({filteredNotes.length - paginatedNotes.length} tersisa)
-                  </Text>
-                </Pressable>
-              ) : (
-                <Text style={[styles.paginationDoneText, isDarkTheme && styles.darkTextSecondary]}>
-                  Semua {filteredNotes.length} materi telah dimuat
+              <Pressable style={styles.loadMoreBtn} onPress={handleLoadMoreNotes}>
+                <Text style={styles.loadMoreBtnText}>
+                  Muat Lebih Banyak ({filteredNotes.length - paginatedNotes.length} tersisa)
                 </Text>
-              )}
+              </Pressable>
             </View>
           ) : undefined
         }
@@ -2712,22 +2648,24 @@ export default function DashboardScreen() {
           visible={isUploadModalVisible}
           onRequestClose={() => setIsUploadModalVisible(false)}
         >
-          <UnggahScreen
-            isModal
-            onClose={() => setIsUploadModalVisible(false)}
-            onSuccess={(createdNote?: any) => {
-              // Tambahkan catatan baru ke global state saat upload sukses dari modal
-              if (createdNote) {
-                setNotes((prev) => {
-                  const alreadyExists = prev.some((n) => n.id === createdNote.id);
-                  if (alreadyExists) return prev;
-                  return [createdNote, ...prev];
-                });
-              }
-              setIsUploadModalVisible(false);
-              setActiveTab('profil');
-            }}
-          />
+          {isUploadModalVisible && (
+            <UnggahScreen
+              isModal
+              onClose={() => setIsUploadModalVisible(false)}
+              onSuccess={(createdNote?: any) => {
+                // Tambahkan catatan baru ke global state saat upload sukses dari modal
+                if (createdNote) {
+                  setNotes((prev) => {
+                    const alreadyExists = prev.some((n) => n.id === createdNote.id);
+                    if (alreadyExists) return prev;
+                    return [createdNote, ...prev];
+                  });
+                }
+                setIsUploadModalVisible(false);
+                setActiveTab('profil');
+              }}
+            />
+          )}
         </Modal>
 
         {/* ========================================================================= */}
@@ -2856,92 +2794,6 @@ export default function DashboardScreen() {
               </View>
             </ScrollView>
           </SafeAreaView>
-        </Modal>
-
-        {/* ========================================================================= */}
-        {/* [WEEK 11 - TASK 01] MODAL EDIT PROFIL PENGGUNA (GLOBAL STATE)             */}
-        {/* Perubahan disimpan ke AuthContext dan langsung tampil di Home & Settings  */}
-        {/* ========================================================================= */}
-        <Modal
-          visible={isEditProfileModalVisible}
-          transparent
-          animationType="fade"
-          onRequestClose={() => setIsEditProfileModalVisible(false)}
-        >
-          <View style={styles.modalOverlay}>
-            <View style={styles.editProfileModalCard}>
-              <View style={styles.editProfileModalHeader}>
-                <View style={styles.editProfileBadge}>
-                  <Text style={styles.editProfileBadgeText}>WEEK 11 • TASK 01 • GLOBAL STATE</Text>
-                </View>
-                <Text style={styles.editProfileModalTitle}>Ubah Data Profil</Text>
-                <Text style={styles.editProfileModalSubtitle}>
-                  Perubahan di sini memperbarui Global State dan otomatis sinkron ke halaman Beranda (Home), Profil, dan Pengaturan (Settings).
-                </Text>
-              </View>
-
-              <View style={styles.editProfileFieldGroup}>
-                <Text style={styles.editProfileFieldLabel}>Nama Lengkap</Text>
-                <TextInput
-                  style={styles.editProfileInput}
-                  value={editNamaInput}
-                  onChangeText={setEditNamaInput}
-                  placeholder="Masukkan nama pengguna"
-                  placeholderTextColor="#94A3B8"
-                />
-              </View>
-
-              <View style={styles.editProfileFieldGroup}>
-                <Text style={styles.editProfileFieldLabel}>Program Studi / Jurusan</Text>
-                <TextInput
-                  style={styles.editProfileInput}
-                  value={editJurusanInput}
-                  onChangeText={setEditJurusanInput}
-                  placeholder="Contoh: S1 Informatika"
-                  placeholderTextColor="#94A3B8"
-                />
-              </View>
-
-              <View style={styles.editProfileFieldGroup}>
-                <Text style={styles.editProfileFieldLabel}>Semester</Text>
-                <TextInput
-                  style={styles.editProfileInput}
-                  value={editSemesterInput}
-                  onChangeText={setEditSemesterInput}
-                  placeholder="Contoh: Semester 5"
-                  placeholderTextColor="#94A3B8"
-                />
-              </View>
-
-              <View style={styles.editProfileFieldGroup}>
-                <Text style={styles.editProfileFieldLabel}>Email Kampus</Text>
-                <TextInput
-                  style={styles.editProfileInput}
-                  value={editEmailInput}
-                  onChangeText={setEditEmailInput}
-                  placeholder="nama@webmail.umm.ac.id"
-                  placeholderTextColor="#94A3B8"
-                  keyboardType="email-address"
-                  autoCapitalize="none"
-                />
-              </View>
-
-              <View style={styles.modalActionsRow}>
-                <Pressable
-                  style={styles.cancelBtn}
-                  onPress={() => setIsEditProfileModalVisible(false)}
-                >
-                  <Text style={styles.cancelBtnText}>Batal</Text>
-                </Pressable>
-                <Pressable
-                  style={styles.confirmPayBtn}
-                  onPress={handleSaveProfileChanges}
-                >
-                  <Text style={styles.confirmPayBtnText}>Simpan ke Global State</Text>
-                </Pressable>
-              </View>
-            </View>
-          </View>
         </Modal>
       </View>
     </View>

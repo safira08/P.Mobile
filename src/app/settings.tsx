@@ -25,7 +25,6 @@ import { Image as ExpoImage } from 'expo-image';
 import { useRouter } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
 import {
-  ActivityIndicator,
   Alert,
   Platform,
   Pressable,
@@ -38,7 +37,6 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
-import PerformanceMonitorCard from '../components/PerformanceMonitorCard';
 import {
   AppThemePreference,
   DifficultyFilterPreference,
@@ -76,24 +74,8 @@ export default function SettingsScreen() {
     user,
     isLoggedIn,
     preferences,
-    lastProfileUpdatedAt,
-    isHydrated,
-    hydrationStatus,
-    hasPersistedData,
-    lastPersistedAt,
-    appState,
-    previousAppState,
-    lastBackgroundAt,
-    lastForegroundAt,
-    backgroundCount,
-    lastLifecycleAction,
-    lifecycleEvents,
-    isLifecycleListenerActive,
     updateUserProfile,
     updatePreferences,
-    persistStateNow,
-    rehydrateFromStorage,
-    clearPersistedState,
     logout,
   } = useAuth();
 
@@ -106,7 +88,6 @@ export default function SettingsScreen() {
     jurusan: string;
     semester: string;
   } | null>(null);
-  const [isStorageBusy, setIsStorageBusy] = useState(false);
 
   const isDraftActive = draftProfile?.syncKey === userSyncKey;
   const quickName = isDraftActive ? draftProfile.nama : (user?.nama ?? '');
@@ -165,62 +146,6 @@ export default function SettingsScreen() {
     [updatePreferences]
   );
 
-  const handleManualPersist = async () => {
-    setIsStorageBusy(true);
-    const ok = await persistStateNow();
-    setIsStorageBusy(false);
-
-    if (ok) {
-      Alert.alert(
-        'State Tersimpan di AsyncStorage ✓',
-        `Data yang dipertahankan:\n• Nama: ${user?.nama || '-'}\n• Tema: ${preferences.theme}\n• Notifikasi Akademik: ${preferences.notificationsEnabled ? 'Aktif' : 'Nonaktif'}\n• Filter Catatan: ${preferences.defaultDifficultyFilter.toUpperCase()}\n\nUji Task 02: tutup aplikasi sepenuhnya lalu buka kembali untuk memastikan seluruh nilai ini dipulihkan.`
-      );
-    } else {
-      Alert.alert('Gagal Menyimpan', 'Terjadi kesalahan saat menulis ke AsyncStorage.');
-    }
-  };
-
-  const handleRehydrateCheck = async () => {
-    setIsStorageBusy(true);
-    const found = await rehydrateFromStorage();
-    setIsStorageBusy(false);
-
-    if (found) {
-      Alert.alert(
-        'Rehydration Berhasil ✓',
-        'Data profil dan preferensi berhasil dimuat ulang dari AsyncStorage dan dipulihkan ke UI.'
-      );
-    } else {
-      Alert.alert(
-        'Belum Ada Simpanan',
-        'AsyncStorage belum memiliki data persisten. Ubah profil/preferensi lalu tekan Simpan State.'
-      );
-    }
-  };
-
-  const handleClearPersisted = () => {
-    Alert.alert(
-      'Hapus Simpanan AsyncStorage?',
-      'Preferensi (tema, notifikasi, filter catatan) dan data profil tersimpan akan dikembalikan ke nilai default.',
-      [
-        { text: 'Batal', style: 'cancel' },
-        {
-          text: 'Hapus Simpanan',
-          style: 'destructive',
-          onPress: async () => {
-            setIsStorageBusy(true);
-            await clearPersistedState();
-            setIsStorageBusy(false);
-            Alert.alert(
-              'Simpanan Dihapus',
-              'Data persisten di AsyncStorage telah dihapus dan dikembalikan ke nilai default.'
-            );
-          },
-        },
-      ]
-    );
-  };
-
   const handleLogout = () => {
     logout();
     router.replace('/login');
@@ -238,14 +163,6 @@ export default function SettingsScreen() {
     [user?.nama]
   );
 
-  const persistenceBadgeLabel = !isHydrated
-    ? 'MEMUAT...'
-    : hydrationStatus === 'restored'
-      ? 'DIPULIHKAN DARI STORAGE'
-      : hasPersistedData
-        ? 'TERSIMPAN'
-        : 'NILAI DEFAULT';
-
   return (
     <View style={[styles.outerContainer, isDarkPreview && styles.outerContainerDark]}>
       <View style={[styles.screenWrapper, isDarkPreview && styles.screenWrapperDark]}>
@@ -262,10 +179,7 @@ export default function SettingsScreen() {
             </Pressable>
             <View style={styles.topBarTitleCol}>
               <Text style={[styles.topBarTitle, isDarkPreview && styles.textLight]}>
-                Pengaturan (Settings)
-              </Text>
-              <Text style={[styles.topBarSub, isDarkPreview && styles.textMutedDark]}>
-                Sprint 10–11 • Global State, Persistence, Lifecycle & Performance
+                Pengaturan
               </Text>
             </View>
           </View>
@@ -275,19 +189,8 @@ export default function SettingsScreen() {
             contentContainerStyle={styles.scrollContent}
             showsVerticalScrollIndicator={false}
           >
-            {/* =============================================================== */}
-            {/* [TASK 01] KARTU DATA PENGGUNA DARI GLOBAL STATE                 */}
-            {/* =============================================================== */}
+            {/* KARTU DATA PENGGUNA */}
             <View style={[styles.card, isDarkPreview && styles.cardDark]}>
-              <View style={styles.cardBadgeRow}>
-                <View style={styles.taskBadge}>
-                  <Text style={styles.taskBadgeText}>GLOBAL STATE • SINGLE SOURCE OF TRUTH</Text>
-                </View>
-                <View style={styles.statusPill}>
-                  <Text style={styles.statusPillText}>{isLoggedIn ? 'AKTIF' : 'BELUM LOGIN'}</Text>
-                </View>
-              </View>
-
               <View style={styles.accountRow}>
                 {user?.profileImageUri ? (
                   <ExpoImage
@@ -316,26 +219,16 @@ export default function SettingsScreen() {
                     {user?.email || '-'}
                   </Text>
                 </View>
-              </View>
-
-              <View style={[styles.syncInfoBox, isDarkPreview && styles.syncInfoBoxDark]}>
-                <Text style={[styles.syncInfoText, isDarkPreview && styles.textMutedDark]}>
-                  {lastProfileUpdatedAt
-                    ? `Terakhir disinkronkan pada pukul ${lastProfileUpdatedAt}.`
-                    : 'Data di atas dibaca dari AuthContext (Global State) dan otomatis dipertahankan di AsyncStorage.'}
-                </Text>
+                <View style={styles.statusPill}>
+                  <Text style={styles.statusPillText}>{isLoggedIn ? 'AKTIF' : 'OFF'}</Text>
+                </View>
               </View>
             </View>
 
-            {/* =============================================================== */}
-            {/* [TASK 01 + TASK 02] UBAH PROFIL DARI SETTINGS                   */}
-            {/* =============================================================== */}
+            {/* UBAH PROFIL */}
             <View style={[styles.card, isDarkPreview && styles.cardDark]}>
               <Text style={[styles.sectionTitle, isDarkPreview && styles.textLight]}>
-                Ubah Data Profil (Global State & Persisten)
-              </Text>
-              <Text style={[styles.sectionSub, isDarkPreview && styles.textMutedDark]}>
-                Perubahan langsung sinkron ke Beranda & Profil serta tersimpan di AsyncStorage.
+                Ubah Profil
               </Text>
 
               <Text style={[styles.fieldLabel, isDarkPreview && styles.textMutedDark]}>
@@ -375,46 +268,20 @@ export default function SettingsScreen() {
                 style={styles.primaryBtn}
                 onPress={handleSaveFromSettings}
                 accessibilityRole="button"
-                accessibilityLabel="Simpan Perubahan Profil Global"
+                accessibilityLabel="Simpan Perubahan Profil"
               >
-                <Text style={styles.primaryBtnText}>Simpan & Pertahankan ke Semua Halaman</Text>
+                <Text style={styles.primaryBtnText}>Simpan Profil</Text>
               </Pressable>
             </View>
 
-            {/* =============================================================== */}
-            {/* [TASK 02] PREFERENSI APLIKASI (PERSISTENT STATE - ASYNCSTORAGE) */}
-            {/* =============================================================== */}
+            {/* PREFERENSI */}
             <View style={[styles.card, isDarkPreview && styles.cardDark]}>
-              <View style={styles.cardBadgeRow}>
-                <View style={styles.persistBadge}>
-                  <Text style={styles.persistBadgeText}>TASK 02 • ASYNCSTORAGE PERSISTENCE</Text>
-                </View>
-                <View
-                  style={[
-                    styles.statusPill,
-                    !hasPersistedData && styles.statusPillNeutral,
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.statusPillText,
-                      !hasPersistedData && styles.statusPillTextNeutral,
-                    ]}
-                  >
-                    {persistenceBadgeLabel}
-                  </Text>
-                </View>
-              </View>
-
               <Text style={[styles.sectionTitle, isDarkPreview && styles.textLight]}>
-                Preferensi Aplikasi SIMAK
-              </Text>
-              <Text style={[styles.sectionSub, isDarkPreview && styles.textMutedDark]}>
-                Seluruh preferensi di bawah otomatis disimpan ke AsyncStorage dan dipulihkan saat aplikasi dimulai kembali (Hydration & Rehydration).
+                Preferensi
               </Text>
 
               <Text style={[styles.fieldLabel, isDarkPreview && styles.textMutedDark]}>
-                Mode Tema Tampilan
+                Tema
               </Text>
               <View style={styles.themeToggleRow}>
                 {(['Terang', 'Gelap'] as AppThemePreference[]).map((option) => {
@@ -444,7 +311,7 @@ export default function SettingsScreen() {
               </View>
 
               <Text style={[styles.fieldLabel, isDarkPreview && styles.textMutedDark]}>
-                Filter Kesulitan Catatan Default (Beranda)
+                Filter Catatan Default
               </Text>
               <View style={styles.chipWrapRow}>
                 {DIFFICULTY_OPTIONS.map((opt) => {
@@ -474,230 +341,15 @@ export default function SettingsScreen() {
               </View>
 
               <View style={[styles.switchRow, isDarkPreview && styles.switchRowDark]}>
-                <View style={{ flex: 1, paddingRight: 12 }}>
-                  <Text style={[styles.switchTitle, isDarkPreview && styles.textLight]}>
-                    Notifikasi Akademik
-                  </Text>
-                  <Text style={[styles.switchSub, isDarkPreview && styles.textMutedDark]}>
-                    Status tersimpan: {preferences.notificationsEnabled ? 'Aktif' : 'Nonaktif'}
-                  </Text>
-                </View>
+                <Text style={[styles.switchTitle, isDarkPreview && styles.textLight]}>
+                  Notifikasi Akademik
+                </Text>
                 <Switch
                   value={preferences.notificationsEnabled}
                   onValueChange={handleToggleNotifications}
                   trackColor={{ false: '#CBD5E1', true: '#0284C7' }}
                   thumbColor="#FFFFFF"
                 />
-              </View>
-
-              {/* Status & Kontrol AsyncStorage untuk Verifikasi Demo Task 02 */}
-              <View style={[styles.persistencePanel, isDarkPreview && styles.persistencePanelDark]}>
-                <Text style={[styles.persistencePanelTitle, isDarkPreview && styles.textLight]}>
-                  Status Penyimpanan Lokal (AsyncStorage)
-                </Text>
-                <Text style={[styles.persistencePanelMeta, isDarkPreview && styles.textMutedDark]}>
-                  {lastPersistedAt
-                    ? `Terakhir disimpan: pukul ${lastPersistedAt}`
-                    : 'Belum ada penyimpanan manual/perubahan tersimpan.'}
-                </Text>
-                <Text style={[styles.persistencePanelHint, isDarkPreview && styles.textMutedDark]}>
-                  • Persistent: Profil non-sensitif, Tema ({preferences.theme}), Notifikasi ({preferences.notificationsEnabled ? 'Aktif' : 'Nonaktif'}), Filter ({preferences.defaultDifficultyFilter}).
-                  {'\n'}• Temporary (tidak disimpan): Teks pencarian & modal terbuka.
-                </Text>
-
-                {isStorageBusy ? (
-                  <View style={styles.busyRow}>
-                    <ActivityIndicator size="small" color="#0284C7" />
-                    <Text style={[styles.persistencePanelMeta, isDarkPreview && styles.textMutedDark]}>
-                      Memproses AsyncStorage...
-                    </Text>
-                  </View>
-                ) : (
-                  <View style={styles.persistenceBtnCol}>
-                    <Pressable
-                      style={styles.persistPrimaryBtn}
-                      onPress={handleManualPersist}
-                      accessibilityRole="button"
-                      accessibilityLabel="Simpan State ke AsyncStorage"
-                    >
-                      <Text style={styles.persistPrimaryBtnText}>💾 Simpan State ke AsyncStorage</Text>
-                    </Pressable>
-                    <View style={styles.persistenceSecondaryRow}>
-                      <Pressable
-                        style={[
-                          styles.persistSecondaryBtn,
-                          isDarkPreview && styles.persistSecondaryBtnDark,
-                        ]}
-                        onPress={handleRehydrateCheck}
-                      >
-                        <Text
-                          style={[
-                            styles.persistSecondaryBtnText,
-                            isDarkPreview && styles.textLight,
-                          ]}
-                        >
-                          🔄 Muat Ulang (Rehydrate)
-                        </Text>
-                      </Pressable>
-                      <Pressable
-                        style={styles.persistDangerBtn}
-                        onPress={handleClearPersisted}
-                      >
-                        <Text style={styles.persistDangerBtnText}>🗑️ Hapus Simpanan</Text>
-                      </Pressable>
-                    </View>
-                  </View>
-                )}
-              </View>
-            </View>
-
-            {/* =============================================================== */}
-            {/* [TASK 03] APP LIFECYCLE MONITOR (REACT NATIVE APPSTATE)         */}
-            {/* =============================================================== */}
-            <View style={[styles.card, isDarkPreview && styles.cardDark]}>
-              <View style={styles.cardBadgeRow}>
-                <View style={styles.lifecycleBadge}>
-                  <Text style={styles.lifecycleBadgeText}>TASK 03 • APP LIFECYCLE (APPSTATE)</Text>
-                </View>
-                <View
-                  style={[
-                    styles.statusPill,
-                    appState === 'inactive' && styles.statusPillWarn,
-                    appState === 'background' && styles.statusPillNeutral,
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.statusPillText,
-                      appState === 'inactive' && styles.statusPillTextWarn,
-                      appState === 'background' && styles.statusPillTextNeutral,
-                    ]}
-                  >
-                    {appState.toUpperCase()}
-                  </Text>
-                </View>
-              </View>
-
-              <Text style={[styles.sectionTitle, isDarkPreview && styles.textLight]}>
-                Status Foreground & Background SIMAK
-              </Text>
-              <Text style={[styles.sectionSub, isDarkPreview && styles.textMutedDark]}>
-                SIMAK mendeteksi transisi AppState untuk menyimpan state & draft unggah saat ke background, menjeda sensor, lalu memulihkan konsistensi UI saat kembali aktif.
-              </Text>
-
-              <View style={styles.lifecycleMetricsRow}>
-                <View style={[styles.lifecycleMetricBox, isDarkPreview && styles.lifecycleMetricBoxDark]}>
-                  <Text style={[styles.lifecycleMetricLabel, isDarkPreview && styles.textMutedDark]}>
-                    Status Aktif
-                  </Text>
-                  <Text style={[styles.lifecycleMetricValue, isDarkPreview && styles.textLight]}>
-                    {appState.toUpperCase()}
-                  </Text>
-                  <Text style={[styles.lifecycleMetricSub, isDarkPreview && styles.textMutedDark]}>
-                    Prev: {previousAppState}
-                  </Text>
-                </View>
-
-                <View style={[styles.lifecycleMetricBox, isDarkPreview && styles.lifecycleMetricBoxDark]}>
-                  <Text style={[styles.lifecycleMetricLabel, isDarkPreview && styles.textMutedDark]}>
-                    Background
-                  </Text>
-                  <Text style={[styles.lifecycleMetricValue, isDarkPreview && styles.textLight]}>
-                    {backgroundCount}x
-                  </Text>
-                  <Text style={[styles.lifecycleMetricSub, isDarkPreview && styles.textMutedDark]}>
-                    {lastBackgroundAt ?? 'Belum ada'}
-                  </Text>
-                </View>
-
-                <View style={[styles.lifecycleMetricBox, isDarkPreview && styles.lifecycleMetricBoxDark]}>
-                  <Text style={[styles.lifecycleMetricLabel, isDarkPreview && styles.textMutedDark]}>
-                    Foreground
-                  </Text>
-                  <Text style={[styles.lifecycleMetricValue, isDarkPreview && styles.textLight]}>
-                    {lastForegroundAt ?? '-'}
-                  </Text>
-                  <Text style={[styles.lifecycleMetricSub, isDarkPreview && styles.textMutedDark]}>
-                    Kembali aktif
-                  </Text>
-                </View>
-              </View>
-
-              <View style={[styles.persistencePanel, isDarkPreview && styles.persistencePanelDark]}>
-                <Text style={[styles.persistencePanelTitle, isDarkPreview && styles.textLight]}>
-                  Listener & Cleanup AppState
-                </Text>
-                <Text style={[styles.persistencePanelMeta, isDarkPreview && styles.textMutedDark]}>
-                  Listener: {isLifecycleListenerActive ? 'Aktif (AppState.addEventListener)' : 'Nonaktif'} • Cleanup: subscription.remove()
-                </Text>
-                <Text style={[styles.persistencePanelHint, isDarkPreview && styles.textMutedDark]}>
-                  Aksi terakhir: {lastLifecycleAction}
-                </Text>
-
-                {lifecycleEvents.length > 0 ? (
-                  <View style={styles.lifecycleLogList}>
-                    {lifecycleEvents.slice(0, 4).map((entry) => (
-                      <View
-                        key={entry.id}
-                        style={[styles.lifecycleLogItem, isDarkPreview && styles.lifecycleLogItemDark]}
-                      >
-                        <View style={styles.lifecycleLogTop}>
-                          <Text style={styles.lifecycleLogTransition}>
-                            {entry.from} → {entry.to}
-                          </Text>
-                          <Text style={[styles.lifecycleLogTime, isDarkPreview && styles.textMutedDark]}>
-                            {entry.timestamp}
-                          </Text>
-                        </View>
-                        <Text style={[styles.lifecycleLogAction, isDarkPreview && styles.textMutedDark]}>
-                          {entry.action}
-                        </Text>
-                      </View>
-                    ))}
-                  </View>
-                ) : (
-                  <Text style={[styles.persistencePanelHint, isDarkPreview && styles.textMutedDark]}>
-                    Uji Task 03: Pindah ke aplikasi lain (mis. WhatsApp) atau minimize SIMAK lalu kembali ke aplikasi untuk melihat transisi tercatat otomatis.
-                  </Text>
-                )}
-              </View>
-            </View>
-
-            {/* =============================================================== */}
-            {/* [WEEK 13 - TASK 01] PERFORMANCE MONITOR & CACHE OPTIMIZATION    */}
-            {/* =============================================================== */}
-            <PerformanceMonitorCard isDark={isDarkPreview} />
-
-            {/* =============================================================== */}
-            {/* TOMBOL NAVIGASI CEPAT UNTUK VERIFIKASI DEMO TASK 01 - TASK 03   */}
-            {/* =============================================================== */}
-            <View style={[styles.card, isDarkPreview && styles.cardDark]}>
-              <Text style={[styles.sectionTitle, isDarkPreview && styles.textLight]}>
-                Verifikasi Sinkronisasi & Pemulihan
-              </Text>
-              <View style={styles.quickNavRow}>
-                <Pressable
-                  style={styles.quickNavBtn}
-                  onPress={() =>
-                    router.navigate({
-                      pathname: '/dashboard',
-                      params: { tab: 'beranda' },
-                    })
-                  }
-                >
-                  <Text style={styles.quickNavBtnText}>🏠 Cek di Beranda</Text>
-                </Pressable>
-                <Pressable
-                  style={[styles.quickNavBtn, styles.quickNavBtnOutline]}
-                  onPress={() =>
-                    router.navigate({
-                      pathname: '/dashboard',
-                      params: { tab: 'profil' },
-                    })
-                  }
-                >
-                  <Text style={styles.quickNavBtnOutlineText}>👤 Cek di Profil</Text>
-                </Pressable>
               </View>
             </View>
 

@@ -40,8 +40,6 @@ interface BerandaListHeaderProps {
   userBalance: number;
   searchQuery: string;
   difficultyFilter: BerandaDifficultyFilter;
-  visibleCount: number;
-  totalCount: number;
   isDarkTheme: boolean;
   onTopUpPress: () => void;
   onSearchChange: (text: string) => void;
@@ -56,8 +54,6 @@ function BerandaListHeaderComponent({
   userBalance,
   searchQuery,
   difficultyFilter,
-  visibleCount,
-  totalCount,
   isDarkTheme,
   onTopUpPress,
   onSearchChange,
@@ -123,16 +119,6 @@ function BerandaListHeaderComponent({
           );
         })}
       </ScrollView>
-
-      {/* [WEEK 13 - SLIDE 9] Indikator Pagination & Efficient List Rendering */}
-      <View style={styles.paginationSummaryRow}>
-        <Text style={[styles.paginationSummaryText, isDarkTheme && styles.darkTextSecondary]}>
-          Menampilkan {visibleCount} dari {totalCount} materi
-        </Text>
-        <View style={styles.paginationBadge}>
-          <Text style={styles.paginationBadgeText}>FlatList • Memoized</Text>
-        </View>
-      </View>
     </View>
   );
 }
@@ -144,7 +130,7 @@ export default BerandaListHeader;
 
 const styles = StyleSheet.create({
   berandaListHeader: {
-    marginBottom: 8,
+    marginBottom: 4,
   },
   walletCard: {
     backgroundColor: '#0F2850',
@@ -228,29 +214,6 @@ const styles = StyleSheet.create({
   filterChipTextActive: {
     color: '#FFFFFF',
     fontWeight: '700',
-  },
-  paginationSummaryRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: 4,
-    marginBottom: 8,
-  },
-  paginationSummaryText: {
-    fontSize: 11.5,
-    fontWeight: '600',
-    color: '#64748B',
-  },
-  paginationBadge: {
-    backgroundColor: '#E0F2FE',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 99,
-  },
-  paginationBadgeText: {
-    fontSize: 10,
-    fontWeight: '800',
-    color: '#0369A1',
   },
   darkTextSecondary: {
     color: '#94A3B8',

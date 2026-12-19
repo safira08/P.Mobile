@@ -12,14 +12,9 @@
  * =========================================================================
  */
 
-import { Image as ExpoImage } from 'expo-image';
 import React, { memo, useCallback, useMemo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
-import {
-  getOptimizedImageUrl,
-  OPTIMIZED_IMAGE_CACHE_POLICY,
-} from '../utils/imageOptimizer';
 
 export interface BerandaNoteData {
   id: string;
@@ -46,8 +41,6 @@ export interface DifficultyBadgeConfig {
 interface BerandaNoteCardProps {
   note: BerandaNoteData;
   diffConfig: DifficultyBadgeConfig;
-  isDark?: boolean;
-  onPreview: (note: any) => void;
   onDownload: (note: any) => void;
 }
 
@@ -82,50 +75,16 @@ function formatRupiah(amount: number): string {
 function BerandaNoteCardComponent({
   note,
   diffConfig,
-  isDark = false,
-  onPreview,
   onDownload,
 }: BerandaNoteCardProps) {
-  // Memoize resolusi URL thumbnail agar tidak dihitung ulang setiap render
-  const thumbUri = useMemo(() => {
-    const rawImageSource = note.fileType?.startsWith('image/')
-      ? note.fileUri || note.imageUrl
-      : !note.fileUri
-        ? note.imageUrl
-        : undefined;
-    return getOptimizedImageUrl(rawImageSource, 'thumbnail');
-  }, [note.fileType, note.fileUri, note.imageUrl]);
-
   const formattedPrice = useMemo(() => formatRupiah(note.price), [note.price]);
-
-  const handlePreviewPress = useCallback(() => {
-    onPreview(note);
-  }, [onPreview, note]);
 
   const handleDownloadPress = useCallback(() => {
     onDownload(note);
   }, [onDownload, note]);
 
   return (
-    <View style={[styles.noteItemCard, isDark && styles.noteItemCardDark]}>
-      {thumbUri && (
-        <Pressable
-          style={styles.noteThumbContainer}
-          onPress={handlePreviewPress}
-          accessibilityRole="button"
-          accessibilityLabel={`Lihat pratinjau ${note.title}`}
-        >
-          <ExpoImage
-            source={{ uri: thumbUri }}
-            style={styles.noteThumbImage}
-            contentFit="cover"
-            cachePolicy={OPTIMIZED_IMAGE_CACHE_POLICY}
-            transition={200}
-            recyclingKey={note.id}
-          />
-        </Pressable>
-      )}
-
+    <View style={styles.noteItemCard}>
       <View style={styles.noteCardTopRow}>
         <View style={styles.badgesGroup}>
           <View style={styles.codeBadge}>
@@ -140,13 +99,13 @@ function BerandaNoteCardComponent({
         <Text style={styles.timeAgoText}>{note.semester}</Text>
       </View>
 
-      <Text style={[styles.noteItemTitle, isDark && styles.textLight]}>{note.title}</Text>
-      <Text style={[styles.noteItemDesc, isDark && styles.textMutedDark]} numberOfLines={2}>
+      <Text style={styles.noteItemTitle}>{note.title}</Text>
+      <Text style={styles.noteItemDesc} numberOfLines={2}>
         {note.description}
       </Text>
 
       <View style={styles.noteCardBottomRow}>
-        <Text style={[styles.noteAuthorLabel, isDark && styles.textMutedDark]}>
+        <Text style={styles.noteAuthorLabel}>
           Oleh: {note.author} ({note.pages} Halaman)
         </Text>
 
@@ -184,24 +143,9 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
     borderRadius: 18,
     padding: 16,
+    marginBottom: 12,
     borderWidth: 1,
     borderColor: '#F1F5F9',
-  },
-  noteItemCardDark: {
-    backgroundColor: '#1E293B',
-    borderColor: '#334155',
-  },
-  noteThumbContainer: {
-    width: '100%',
-    height: 118,
-    borderRadius: 12,
-    overflow: 'hidden',
-    backgroundColor: '#E2E8F0',
-    marginBottom: 10,
-  },
-  noteThumbImage: {
-    width: '100%',
-    height: '100%',
   },
   noteCardTopRow: {
     flexDirection: 'row',
@@ -288,11 +232,5 @@ const styles = StyleSheet.create({
     fontSize: 11.5,
     fontWeight: '700',
     color: '#059669',
-  },
-  textLight: {
-    color: '#F8FAFC',
-  },
-  textMutedDark: {
-    color: '#94A3B8',
   },
 });

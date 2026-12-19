@@ -69,9 +69,9 @@ function PerformanceMonitorCardComponent({
   return (
     <View style={[styles.card, isDark && styles.cardDark]}>
       <View style={styles.badgeRow}>
-        <View style={styles.badge}>
-          <Text style={styles.badgeText}>WEEK 13 • TASK 01 • PERFORMANCE MONITOR</Text>
-        </View>
+        <Text style={[styles.title, isDark && styles.textLight]}>
+          Performa Aplikasi
+        </Text>
         <Pressable
           style={[styles.togglePill, !isMonitoring && styles.togglePillPaused]}
           onPress={handleToggleMonitoring}
@@ -82,86 +82,59 @@ function PerformanceMonitorCardComponent({
         </Pressable>
       </View>
 
-      <Text style={[styles.title, isDark && styles.textLight]}>
-        Monitoring Performa & Optimasi Media
-      </Text>
-      <Text style={[styles.subtitle, isDark && styles.textMutedDark]}>
-        Pantau FPS, estimasi beban JS thread (CPU), penggunaan memori, dan waktu startup untuk
-        mencatat baseline sebelum dan sesudah optimasi.
-      </Text>
-
       {/* Grid 4 Indikator Utama */}
       <View style={styles.metricsGrid}>
         <View style={[styles.metricBox, isDark && styles.metricBoxDark]}>
-          <Text style={[styles.metricLabel, isDark && styles.textMutedDark]}>FRAME RATE</Text>
-          <Text style={[styles.metricValue, { color: fpsColor }]}>{metrics.fps} FPS</Text>
+          <Text style={[styles.metricLabel, isDark && styles.textMutedDark]}>FPS</Text>
+          <Text style={[styles.metricValue, { color: fpsColor }]}>{metrics.fps}</Text>
           <Text style={[styles.metricSub, isDark && styles.textMutedDark]}>
-            {metrics.avgFrameTimeMs} ms/frame
+            {metrics.avgFrameTimeMs} ms
           </Text>
         </View>
 
         <View style={[styles.metricBox, isDark && styles.metricBoxDark]}>
-          <Text style={[styles.metricLabel, isDark && styles.textMutedDark]}>JS / CPU LOAD</Text>
+          <Text style={[styles.metricLabel, isDark && styles.textMutedDark]}>CPU</Text>
           <Text style={[styles.metricValue, isDark && styles.textLight]}>
             {metrics.estimatedCpuPct}%
           </Text>
           <Text style={[styles.metricSub, isDark && styles.textMutedDark]}>
-            Jank: {metrics.jankFrames} frame
+            Jank {metrics.jankFrames}
           </Text>
         </View>
 
         <View style={[styles.metricBox, isDark && styles.metricBoxDark]}>
-          <Text style={[styles.metricLabel, isDark && styles.textMutedDark]}>MEMORY / RAM</Text>
+          <Text style={[styles.metricLabel, isDark && styles.textMutedDark]}>RAM</Text>
           <Text style={[styles.metricValue, isDark && styles.textLight]}>
             {metrics.memory.usedMB !== null ? `${metrics.memory.usedMB} MB` : 'Native'}
           </Text>
           <Text style={[styles.metricSub, isDark && styles.textMutedDark]}>
             {metrics.memory.source === 'js-heap'
-              ? 'JS Heap (Browser)'
+              ? 'JS Heap'
               : metrics.memory.source === 'hermes'
-                ? 'Hermes Heap'
-                : 'Cek Profiler OS'}
+                ? 'Hermes'
+                : 'Profiler'}
           </Text>
         </View>
 
         <View style={[styles.metricBox, isDark && styles.metricBoxDark]}>
-          <Text style={[styles.metricLabel, isDark && styles.textMutedDark]}>STARTUP TIME</Text>
+          <Text style={[styles.metricLabel, isDark && styles.textMutedDark]}>STARTUP</Text>
           <Text style={[styles.metricValue, isDark && styles.textLight]}>
             {metrics.startupTimeMs} ms
           </Text>
           <Text style={[styles.metricSub, isDark && styles.textMutedDark]}>
-            Platform: {Platform.OS}
+            {Platform.OS}
           </Text>
         </View>
-      </View>
-
-      {/* Status Optimasi Data & Gambar */}
-      <View style={[styles.infoBox, isDark && styles.infoBoxDark]}>
-        <Text style={[styles.infoTitle, isDark && styles.textLight]}>
-          Optimasi Data & Gambar Aktif (Slide 9)
-        </Text>
-        <Text style={[styles.infoLine, isDark && styles.textMutedDark]}>
-          • Rendering Gambar: expo-image (memory-disk cache, thumbnail 480px, detail 720px)
-        </Text>
-        <Text style={[styles.infoLine, isDark && styles.textMutedDark]}>
-          • Kompresi Upload: Resize maks 720px & kualitas kompresi 65–70%
-        </Text>
-        <Text style={[styles.infoLine, isDark && styles.textMutedDark]}>
-          • Daftar Materi & Tugas: FlatList virtualized + Pagination bertahap
-        </Text>
-        <Text style={[styles.infoLine, isDark && styles.textMutedDark]}>
-          • Optimasi Rendering (Task 02): React.memo, useMemo, useCallback & pemisahan komponen
-        </Text>
       </View>
 
       {/* Kontrol Rekam Baseline & Hasil Optimasi */}
       <View style={styles.actionsCol}>
         <View style={styles.actionsRow}>
           <Pressable style={styles.primaryBtn} onPress={handleCaptureBaseline}>
-            <Text style={styles.primaryBtnText}>📊 Catat Baseline</Text>
+            <Text style={styles.primaryBtnText}>📊 Baseline</Text>
           </Pressable>
           <Pressable style={styles.successBtn} onPress={handleCaptureOptimized}>
-            <Text style={styles.successBtnText}>⚡ Catat Sesudah</Text>
+            <Text style={styles.successBtnText}>⚡ Sesudah</Text>
           </Pressable>
         </View>
 
@@ -171,7 +144,7 @@ function PerformanceMonitorCardComponent({
             onPress={handleClearImageCache}
           >
             <Text style={[styles.secondaryBtnText, isDark && styles.textLight]}>
-              🧹 Bersihkan Cache Gambar
+              🧹 Bersihkan Cache
             </Text>
           </Pressable>
           <Pressable style={styles.dangerBtn} onPress={resetSnapshots}>
@@ -184,16 +157,12 @@ function PerformanceMonitorCardComponent({
         <Text style={[styles.cacheNotice, isDark && styles.textMutedDark]}>{cacheNotice}</Text>
       )}
 
-      {/* Tabel Ringkas Perbandingan Sebelum vs Sesudah */}
+      {/* Perbandingan Sebelum vs Sesudah */}
       {(baselineSnapshot || optimizedSnapshot) && (
         <View style={[styles.compareBox, isDark && styles.compareBoxDark]}>
-          <Text style={[styles.compareTitle, isDark && styles.textLight]}>
-            Catatan Pengukuran (Sebelum vs Sesudah)
-          </Text>
-
           <View style={styles.compareRow}>
             <View style={[styles.compareCol, isDark && styles.compareColDark]}>
-              <Text style={styles.compareTag}>SEBELUM (BASELINE)</Text>
+              <Text style={styles.compareTag}>SEBELUM</Text>
               {baselineSnapshot ? (
                 <>
                   <Text style={[styles.compareMain, isDark && styles.textLight]}>
@@ -203,21 +172,16 @@ function PerformanceMonitorCardComponent({
                     CPU {baselineSnapshot.estimatedCpuPct}% •{' '}
                     {baselineSnapshot.memoryUsedMB !== null
                       ? `${baselineSnapshot.memoryUsedMB} MB`
-                      : 'Profiler OS'}
-                  </Text>
-                  <Text style={[styles.compareTime, isDark && styles.textMutedDark]}>
-                    {baselineSnapshot.capturedAt}
+                      : 'Native'}
                   </Text>
                 </>
               ) : (
-                <Text style={[styles.compareMeta, isDark && styles.textMutedDark]}>
-                  Belum dicatat
-                </Text>
+                <Text style={[styles.compareMeta, isDark && styles.textMutedDark]}>-</Text>
               )}
             </View>
 
             <View style={[styles.compareCol, styles.compareColAfter, isDark && styles.compareColDark]}>
-              <Text style={[styles.compareTag, { color: '#059669' }]}>SESUDAH (OPTIMIZED)</Text>
+              <Text style={[styles.compareTag, { color: '#059669' }]}>SESUDAH</Text>
               {optimizedSnapshot ? (
                 <>
                   <Text style={[styles.compareMain, { color: '#059669' }]}>
@@ -227,24 +191,19 @@ function PerformanceMonitorCardComponent({
                     CPU {optimizedSnapshot.estimatedCpuPct}% •{' '}
                     {optimizedSnapshot.memoryUsedMB !== null
                       ? `${optimizedSnapshot.memoryUsedMB} MB`
-                      : 'Profiler OS'}
-                  </Text>
-                  <Text style={[styles.compareTime, isDark && styles.textMutedDark]}>
-                    {optimizedSnapshot.capturedAt}
+                      : 'Native'}
                   </Text>
                 </>
               ) : (
-                <Text style={[styles.compareMeta, isDark && styles.textMutedDark]}>
-                  Belum dicatat
-                </Text>
+                <Text style={[styles.compareMeta, isDark && styles.textMutedDark]}>-</Text>
               )}
             </View>
           </View>
 
           {comparison && (
             <Text style={[styles.deltaSummary, isDark && styles.textMutedDark]}>
-              Selisih: FPS {comparison.fpsDelta >= 0 ? `+${comparison.fpsDelta}` : comparison.fpsDelta}{' '}
-              • CPU {comparison.cpuDelta >= 0 ? `+${comparison.cpuDelta}%` : `${comparison.cpuDelta}%`}
+              FPS {comparison.fpsDelta >= 0 ? `+${comparison.fpsDelta}` : comparison.fpsDelta} •
+              CPU {comparison.cpuDelta >= 0 ? `+${comparison.cpuDelta}%` : `${comparison.cpuDelta}%`}
               {comparison.memoryDeltaMB !== null
                 ? ` • RAM ${comparison.memoryDeltaMB >= 0 ? `+${comparison.memoryDeltaMB}` : comparison.memoryDeltaMB} MB`
                 : ''}
