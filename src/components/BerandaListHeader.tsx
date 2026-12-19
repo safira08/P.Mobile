@@ -88,7 +88,7 @@ function BerandaListHeaderComponent({
       <View style={styles.searchBox}>
         <TextInput
           style={styles.searchInput}
-          placeholder="Cari materi kuliah, rangkuman, kode MK..."
+          placeholder="Cari materi, mata kuliah, dosen, atau kode MK..."
           placeholderTextColor="#94A3B8"
           value={searchQuery}
           onChangeText={onSearchChange}

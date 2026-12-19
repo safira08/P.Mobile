@@ -60,7 +60,17 @@ import { useAuth } from '../context/AuthContext';
 import { useAppLifecycle } from '../hooks/useAppLifecycle';
 import BerandaListHeader from '../components/BerandaListHeader';
 import BerandaNoteCard from '../components/BerandaNoteCard';
+import CourseDetailModal from '../components/CourseDetailModal';
+import DownloadHistoryModal from '../components/DownloadHistoryModal';
+import InAppPdfReaderModal from '../components/InAppPdfReaderModal';
+import NoteDetailModal from '../components/NoteDetailModal';
 import UnggahScreen from '../components/UnggahScreen';
+import {
+  CourseExperience,
+  CourseInfo,
+  INITIAL_COURSES_LIST,
+  SEMESTER_FILTERS,
+} from '../data/coursesData';
 import {
   pickDocumentFile,
   pickImageFromGallery,
@@ -70,7 +80,6 @@ import {
 } from '../utils/mediaPicker';
 import {
   compressWebImageFile,
-  getOptimizedImageUrl,
   IMAGE_PRESETS,
   OPTIMIZED_IMAGE_CACHE_POLICY,
 } from '../utils/imageOptimizer';
@@ -102,6 +111,7 @@ export interface NoteItem {
   course: string;
   courseCode: string;
   semester: string;
+  lecturer?: string;
   pages: number;
   downloads: string | number;
   upvotes: number;
@@ -761,14 +771,18 @@ const INITIAL_NOTES: NoteItem[] = [
 // [WEEK 13 - SLIDE 9] Jumlah item per halaman untuk Pagination & Lazy Loading
 const BERANDA_PAGE_SIZE = 5;
 
-// [WEEK 13 - TASK 02] Hoist data statis mata kuliah agar tidak dialokasikan ulang tiap render
-const COURSES_LIST = [
-  { code: 'CS-201', name: 'Struktur Data & Algoritma', count: 14, minPrice: 25000, level: 'Sulit' },
-  { code: 'CS-302', name: 'Pemrograman Mobile', count: 9, minPrice: 10000, level: 'Dasar (Termurah)' },
-  { code: 'IF-204', name: 'Jaringan Komputer', count: 11, minPrice: 15000, level: 'Menengah' },
-  { code: 'BD-103', name: 'Basis Data Terdistribusi', count: 8, minPrice: 15000, level: 'Menengah' },
-  { code: 'AI-401', name: 'Kecerdasan Buatan & ML', count: 7, minPrice: 35000, level: 'Eksklusif' },
-] as const;
+const COURSE_LECTURER_BY_CODE: Record<string, string> = INITIAL_COURSES_LIST.reduce(
+  (acc, item) => {
+    acc[item.code] = item.lecturer;
+    return acc;
+  },
+  {} as Record<string, string>
+);
+
+const INITIAL_NOTES_WITH_LECTURER: NoteItem[] = INITIAL_NOTES.map((note) => ({
+  ...note,
+  lecturer: note.lecturer || COURSE_LECTURER_BY_CODE[note.courseCode] || 'Dosen Pengampu UMM',
+}));
 
 // Format Rupiah Indonesia
 function formatRupiah(amount: number): string {
@@ -1319,9 +1333,15 @@ export default function DashboardScreen() {
     markDashboardReady();
   }, []);
 
-  // State Daftar Catatan & Pagination Beranda (Week 13 - Slide 9)
-  const [notes, setNotes] = useState<NoteItem[]>(INITIAL_NOTES);
+  // State Daftar Catatan, Mata Kuliah (Semester 1-8), Upvote, Detail, & Riwayat Unduhan
+  const [notes, setNotes] = useState<NoteItem[]>(INITIAL_NOTES_WITH_LECTURER);
   const [visibleNotesCount, setVisibleNotesCount] = useState<number>(BERANDA_PAGE_SIZE);
+  const [courses, setCourses] = useState<CourseInfo[]>(INITIAL_COURSES_LIST);
+  const [selectedSemesterFilter, setSelectedSemesterFilter] = useState<number | 'semua'>('semua');
+  const [selectedCourseCode, setSelectedCourseCode] = useState<string | null>(null);
+  const [selectedNoteIdForDetail, setSelectedNoteIdForDetail] = useState<string | null>(null);
+  const [upvotedNoteIds, setUpvotedNoteIds] = useState<string[]>([]);
+  const [isDownloadHistoryVisible, setIsDownloadHistoryVisible] = useState<boolean>(false);
 
   // State Saldo Mahasiswa SIMAK Pay (bisa dipakai untuk beli unduhan materi)
   const [userBalance, setUserBalance] = useState<number>(65000);
@@ -1372,17 +1392,22 @@ export default function DashboardScreen() {
     [updatePreferences]
   );
 
-  // [WEEK 13 - TASK 02] Memoize penyaringan, pagination, dan daftar turunan agar tidak dihitung ulang tiap render
+  // [WEEK 13 - TASK 02] Memoize penyaringan, pengurutan Upvote tertinggi, dan pagination
   const filteredNotes = useMemo(() => {
-    const query = searchQuery.toLowerCase();
-    return notes.filter((item) => {
-      const matchQuery =
-        item.title.toLowerCase().includes(query) ||
-        item.course.toLowerCase().includes(query) ||
-        item.courseCode.toLowerCase().includes(query);
-      const matchDiff = difficultyFilter === 'semua' || item.difficulty === difficultyFilter;
-      return matchQuery && matchDiff;
-    });
+    const query = searchQuery.trim().toLowerCase();
+    return notes
+      .filter((item) => {
+        const matchQuery =
+          !query ||
+          item.title.toLowerCase().includes(query) ||
+          item.course.toLowerCase().includes(query) ||
+          item.courseCode.toLowerCase().includes(query) ||
+          (item.lecturer?.toLowerCase().includes(query) ?? false) ||
+          item.description.toLowerCase().includes(query);
+        const matchDiff = difficultyFilter === 'semua' || item.difficulty === difficultyFilter;
+        return matchQuery && matchDiff;
+      })
+      .sort((a, b) => b.upvotes - a.upvotes);
   }, [notes, searchQuery, difficultyFilter]);
 
   const paginatedNotes = useMemo(
@@ -1409,13 +1434,79 @@ export default function DashboardScreen() {
   );
 
   const filteredCourses = useMemo(() => {
-    const query = courseSearchQuery.toLowerCase();
-    return COURSES_LIST.filter(
-      (c) => c.name.toLowerCase().includes(query) || c.code.toLowerCase().includes(query)
-    );
-  }, [courseSearchQuery]);
+    const query = courseSearchQuery.trim().toLowerCase();
+    return courses.filter((c) => {
+      const matchSemester =
+        selectedSemesterFilter === 'semua' || c.semester === selectedSemesterFilter;
+      const matchQuery =
+        !query ||
+        c.name.toLowerCase().includes(query) ||
+        c.code.toLowerCase().includes(query) ||
+        c.lecturer.toLowerCase().includes(query);
+      return matchSemester && matchQuery;
+    });
+  }, [courses, courseSearchQuery, selectedSemesterFilter]);
 
+  const bookmarkedNotes = useMemo(() => notes.filter((n) => n.bookmarked), [notes]);
   const purchasedNotes = useMemo(() => notes.filter((n) => n.purchased), [notes]);
+
+  const selectedCourse = useMemo(
+    () => courses.find((c) => c.code === selectedCourseCode) ?? null,
+    [courses, selectedCourseCode]
+  );
+
+  const relatedNotesForSelectedCourse = useMemo(() => {
+    if (!selectedCourse) return [];
+    return notes
+      .filter(
+        (n) =>
+          n.courseCode === selectedCourse.code ||
+          n.course.toLowerCase() === selectedCourse.name.toLowerCase()
+      )
+      .sort((a, b) => b.upvotes - a.upvotes);
+  }, [notes, selectedCourse]);
+
+  const selectedNoteForDetail = useMemo(
+    () => notes.find((n) => n.id === selectedNoteIdForDetail) ?? null,
+    [notes, selectedNoteIdForDetail]
+  );
+
+  const handleToggleUpvote = useCallback((noteId: string) => {
+    setUpvotedNoteIds((prevIds) => {
+      const alreadyUpvoted = prevIds.includes(noteId);
+      setNotes((prevNotes) =>
+        prevNotes.map((n) =>
+          n.id === noteId
+            ? { ...n, upvotes: Math.max(0, n.upvotes + (alreadyUpvoted ? -1 : 1)) }
+            : n
+        )
+      );
+      return alreadyUpvoted ? prevIds.filter((id) => id !== noteId) : [...prevIds, noteId];
+    });
+  }, []);
+
+  const handleToggleBookmark = useCallback((noteId: string) => {
+    setNotes((prevNotes) =>
+      prevNotes.map((n) => (n.id === noteId ? { ...n, bookmarked: !n.bookmarked } : n))
+    );
+  }, []);
+
+  const handleOpenNoteDetail = useCallback((note: NoteItem) => {
+    setSelectedNoteIdForDetail(note.id);
+  }, []);
+
+  const handleAddCourseExperience = useCallback(
+    (courseCode: string, experience: CourseExperience) => {
+      setCourses((prevCourses) =>
+        prevCourses.map((c) =>
+          c.code === courseCode
+            ? { ...c, experiences: [experience, ...c.experiences] }
+            : c
+        )
+      );
+    },
+    []
+  );
 
   const handleTopUpBalance = useCallback(() => {
     Alert.alert('Top Up SIMAK Pay', 'Pilih nominal top up saldo:', [
@@ -1563,23 +1654,15 @@ export default function DashboardScreen() {
   // ==========================================
   const handleInitiateDownload = useCallback((note: NoteItem) => {
     if (note.purchased) {
-      // Picu notifikasi push saat proses unduh selesai (Week 10)
+      // Picu notifikasi push & langsung buka Baca PDF di aplikasi
       sendDownloadSuccessNotification(note.title, { id: note.id }).catch(() => {});
-      Alert.alert(
-        'Unduhan Dokumen Selesai! 📄',
-        `Materi "${note.title}" sudah Anda beli sebelumnya. Notifikasi telah dikirim dan berkas siap dibaca.`,
-        [
-          {
-            text: 'Buka PDF Sekarang',
-            onPress: () => Alert.alert('Sukses', `Berkas PDF "${note.title}.pdf" dibuka di penampil dokumen.`),
-          },
-          { text: 'Selesai' },
-        ]
-      );
+      setSelectedNoteIdForDetail(null);
+      setViewingDocumentNote(note);
       return;
     }
 
     // Tampilkan Modal Pembayaran SIMAK Pay Berbayar
+    setSelectedNoteIdForDetail(null);
     setSelectedNoteForPurchase(note);
   }, []);
 
@@ -1589,10 +1672,20 @@ export default function DashboardScreen() {
       <BerandaNoteCard
         note={item}
         diffConfig={DIFFICULTY_CONFIG[item.difficulty]}
+        isUpvoted={upvotedNoteIds.includes(item.id)}
+        onOpenDetail={handleOpenNoteDetail}
+        onToggleUpvote={handleToggleUpvote}
+        onToggleBookmark={handleToggleBookmark}
         onDownload={handleInitiateDownload}
       />
     ),
-    [handleInitiateDownload]
+    [
+      upvotedNoteIds,
+      handleOpenNoteDetail,
+      handleToggleUpvote,
+      handleToggleBookmark,
+      handleInitiateDownload,
+    ]
   );
 
   const handleConfirmPurchase = () => {
@@ -1661,8 +1754,12 @@ export default function DashboardScreen() {
         `Anda berhasil membeli dan mengunduh "${boughtTitle}" seharga ${formatRupiah(price)}.\n\nNotifikasi unduhan selesai telah dikirimkan ke status bar perangkat Anda.`,
         [
           {
-            text: 'Lihat di Bookmark',
-            onPress: () => setActiveTab('bookmark'),
+            text: 'Baca PDF Sekarang',
+            onPress: () => setViewingDocumentNote({ ...purchasedNote, purchased: true }),
+          },
+          {
+            text: 'Riwayat Unduhan',
+            onPress: () => setIsDownloadHistoryVisible(true),
           },
           { text: 'Oke' },
         ]
@@ -1890,8 +1987,8 @@ export default function DashboardScreen() {
           ))}
         </View>
 
-        {/* 4. Riwayat Unduhan Action Card — Data Dinamis dari state downloadedNotes */}
-        <Pressable style={styles.historyDownloadCard} onPress={() => setActiveTab('bookmark')}>
+        {/* 4. Riwayat Unduhan Action Card — Membuka Modal Riwayat Unduhan -> Baca PDF */}
+        <Pressable style={styles.historyDownloadCard} onPress={() => setIsDownloadHistoryVisible(true)}>
           <View style={styles.historyIconBox}>
             <DownloadIcon size={20} color="#0284C7" />
           </View>
@@ -2046,7 +2143,7 @@ export default function DashboardScreen() {
   };
 
   // =========================================================================
-  // RENDER KONTEN TAB: CARI / MK
+  // RENDER KONTEN TAB: CARI / MK (PER SEMESTER 1-8 + INFO DOSEN & PENGALAMAN)
   // =========================================================================
   const renderCariMKTab = () => {
     return (
@@ -2055,44 +2152,100 @@ export default function DashboardScreen() {
           <GraduationCapNavIcon size={26} color="#0284C7" />
           <Text style={styles.pageHeaderTitle}>Eksplorasi Mata Kuliah</Text>
           <Text style={styles.pageHeaderSub}>
-            Pilih mata kuliah untuk menemukan catatan dan rangkuman berbayar sesuai tingkat kesulitan.
+            Jelajahi mata kuliah Semester 1–8 beserta info dosen, pengalaman mahasiswa, dan catatan terkait.
           </Text>
         </View>
 
-        {/* Kotak Pencarian Cari MK */}
+        {/* Kotak Pencarian Cari MK (Nama MK, Kode MK, atau Nama Dosen) */}
         <View style={styles.searchBoxCariMK}>
           <SearchIcon size={18} color="#94A3B8" />
           <TextInput
             style={styles.searchInputCariMK}
-            placeholder="Cari nama mata kuliah atau kode MK..."
+            placeholder="Cari mata kuliah, kode MK, atau nama dosen..."
             placeholderTextColor="#94A3B8"
             value={courseSearchQuery}
             onChangeText={setCourseSearchQuery}
           />
         </View>
 
-        {filteredCourses.map((c) => (
+        {/* Filter Semester 1 - 8 */}
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.filterScroll}
+        >
           <Pressable
-            key={c.code}
-            style={styles.courseCard}
-            onPress={() => {
-              handleSearchChange(c.name);
-              setActiveTab('beranda');
-            }}
+            style={[
+              styles.filterChip,
+              selectedSemesterFilter === 'semua' && styles.filterChipActive,
+            ]}
+            onPress={() => setSelectedSemesterFilter('semua')}
           >
-            <View style={styles.courseCardHeader}>
-              <View style={styles.codeBadge}>
-                <Text style={styles.codeBadgeText}>{c.code}</Text>
-              </View>
-              <Text style={styles.courseCardCount}>{c.count} Materi</Text>
-            </View>
-            <Text style={styles.courseCardName}>{c.name}</Text>
-            <View style={styles.courseCardFooter}>
-              <Text style={styles.courseLevelText}>Tingkat: {c.level}</Text>
-              <Text style={styles.coursePriceStart}>Mulai dari {formatRupiah(c.minPrice)}</Text>
-            </View>
+            <Text
+              style={[
+                styles.filterChipText,
+                selectedSemesterFilter === 'semua' && styles.filterChipTextActive,
+              ]}
+            >
+              Semua Sem
+            </Text>
           </Pressable>
-        ))}
+
+          {SEMESTER_FILTERS.map((sem) => (
+            <Pressable
+              key={sem}
+              style={[
+                styles.filterChip,
+                selectedSemesterFilter === sem && styles.filterChipActive,
+              ]}
+              onPress={() => setSelectedSemesterFilter(sem)}
+            >
+              <Text
+                style={[
+                  styles.filterChipText,
+                  selectedSemesterFilter === sem && styles.filterChipTextActive,
+                ]}
+              >
+                Sem {sem}
+              </Text>
+            </Pressable>
+          ))}
+        </ScrollView>
+
+        {filteredCourses.length === 0 ? (
+          <View style={styles.emptyStateBox}>
+            <Text style={styles.emptyStateTitle}>Mata Kuliah Tidak Ditemukan</Text>
+            <Text style={styles.emptyStateDesc}>
+              Coba pilih semester lain atau ubah kata kunci pencarian.
+            </Text>
+          </View>
+        ) : (
+          filteredCourses.map((c) => (
+            <Pressable
+              key={c.code}
+              style={styles.courseCard}
+              onPress={() => setSelectedCourseCode(c.code)}
+            >
+              <View style={styles.courseCardHeader}>
+                <View style={styles.badgesGroup}>
+                  <View style={styles.codeBadge}>
+                    <Text style={styles.codeBadgeText}>{c.code}</Text>
+                  </View>
+                  <View style={styles.verifiedBadge}>
+                    <Text style={styles.verifiedBadgeText}>Sem {c.semester}</Text>
+                  </View>
+                </View>
+                <Text style={styles.courseCardCount}>{c.experiences.length} Pengalaman</Text>
+              </View>
+              <Text style={styles.courseCardName}>{c.name}</Text>
+              <Text style={styles.noteAuthorLabel}>👨‍🏫 {c.lecturer}</Text>
+              <View style={styles.courseCardFooter}>
+                <Text style={styles.courseLevelText}>{c.credits} SKS • {c.level}</Text>
+                <Text style={styles.coursePriceStart}>Detail MK ›</Text>
+              </View>
+            </Pressable>
+          ))
+        )}
       </View>
     );
   };
@@ -2105,25 +2258,81 @@ export default function DashboardScreen() {
       <View style={styles.tabContentContainer}>
         <View style={styles.pageHeaderBanner}>
           <BookmarkNavIcon size={24} color="#0F2850" />
-          <Text style={styles.pageHeaderTitle}>Koleksi & Catatan Saya</Text>
+          <Text style={styles.pageHeaderTitle}>Bookmark & Koleksi</Text>
           <Text style={styles.pageHeaderSub}>
-            Daftar materi yang telah Anda beli dan simpan untuk diakses offline sewaktu-waktu.
+            Akses cepat catatan yang kamu simpan dan materi yang telah dibeli.
           </Text>
         </View>
 
-        <Text style={styles.sectionTitleHeader}>Materi Telah Dibeli (Akses Permanen):</Text>
+        {/* 1. Catatan Disimpan (Bookmark) */}
+        <Text style={styles.sectionTitleHeader}>Catatan Disimpan ({bookmarkedNotes.length}):</Text>
+        {bookmarkedNotes.length === 0 ? (
+          <View style={styles.emptyStateBox}>
+            <Text style={styles.emptyStateTitle}>Belum Ada Bookmark</Text>
+            <Text style={styles.emptyStateDesc}>
+              Tekan ikon ☆ pada catatan di Beranda untuk menyimpannya di sini.
+            </Text>
+          </View>
+        ) : (
+          bookmarkedNotes.map((note) => (
+            <Pressable
+              key={`bm-${note.id}`}
+              style={({ pressed }) => [styles.noteItemCard, { marginBottom: 12 }, pressed && { opacity: 0.9 }]}
+              onPress={() => handleOpenNoteDetail(note)}
+            >
+              <View style={styles.noteCardTopRow}>
+                <View style={styles.badgesGroup}>
+                  <View style={styles.codeBadge}>
+                    <Text style={styles.codeBadgeText}>{note.courseCode}</Text>
+                  </View>
+                  <Text style={styles.timeAgoText}>{note.semester}</Text>
+                </View>
+                <Pressable onPress={() => handleToggleBookmark(note.id)}>
+                  <Text style={[styles.clickToViewBadgeText, { color: '#0284C7' }]}>★ Hapus</Text>
+                </Pressable>
+              </View>
+
+              <Text style={styles.noteItemTitle}>{note.title}</Text>
+              <Text style={styles.noteItemDesc} numberOfLines={2}>{note.description}</Text>
+
+              <View style={styles.noteCardBottomRow}>
+                <Text style={styles.noteAuthorLabel}>▲ {note.upvotes} • {note.lecturer || note.course}</Text>
+                <Pressable
+                  style={[
+                    styles.paidDownloadBtn,
+                    note.purchased ? styles.paidDownloadBtnPurchased : styles.paidDownloadBtnActive,
+                  ]}
+                  onPress={() => handleOpenNoteDetail(note)}
+                >
+                  <Text
+                    style={
+                      note.purchased ? styles.paidDownloadPurchasedText : styles.paidDownloadText
+                    }
+                  >
+                    {note.purchased ? 'Baca PDF' : 'Lihat Detail'}
+                  </Text>
+                </Pressable>
+              </View>
+            </Pressable>
+          ))
+        )}
+
+        {/* 2. Materi Telah Dibeli */}
+        <Text style={[styles.sectionTitleHeader, { marginTop: 14 }]}>
+          Materi Telah Dibeli ({purchasedNotes.length}):
+        </Text>
         {purchasedNotes.length === 0 ? (
           <View style={styles.emptyStateBox}>
             <Text style={styles.emptyStateTitle}>Belum Ada Materi yang Dibeli</Text>
             <Text style={styles.emptyStateDesc}>
-              Beli catatan kuliah di tab Beranda atau Profil untuk mengunduh dan membaca materi secara permanen.
+              Beli catatan kuliah di Beranda untuk membuka akses baca PDF penuh secara permanen.
             </Text>
           </View>
         ) : (
           purchasedNotes.map((note) => (
             <Pressable
-              key={note.id}
-              style={({ pressed }) => [styles.noteItemCard, pressed && { opacity: 0.9 }]}
+              key={`pur-${note.id}`}
+              style={({ pressed }) => [styles.noteItemCard, { marginBottom: 12 }, pressed && { opacity: 0.9 }]}
               onPress={() => setViewingDocumentNote(note)}
             >
               <View style={styles.noteCardTopRow}>
@@ -2132,15 +2341,12 @@ export default function DashboardScreen() {
                 </View>
                 <View style={styles.verifiedBadge}>
                   <VerifiedCheckIcon size={12} color="#059669" />
-                  <Text style={[styles.verifiedBadgeText, { color: '#059669' }]}>Telah Dibayar & Tersimpan</Text>
-                </View>
-                <View style={styles.clickToViewBadge}>
-                  <Text style={styles.clickToViewBadgeText}>👁️ Lihat Berkas ↗</Text>
+                  <Text style={[styles.verifiedBadgeText, { color: '#059669' }]}>Telah Dibayar</Text>
                 </View>
               </View>
 
               <Text style={styles.noteItemTitle}>{note.title}</Text>
-              <Text style={styles.noteItemDesc}>{note.description}</Text>
+              <Text style={styles.noteItemDesc} numberOfLines={2}>{note.description}</Text>
 
               <View style={styles.noteCardBottomRow}>
                 <Text style={styles.noteAuthorLabel}>{note.course} • {note.pages} Halaman</Text>
@@ -2149,7 +2355,7 @@ export default function DashboardScreen() {
                   onPress={() => setViewingDocumentNote(note)}
                 >
                   <VerifiedCheckIcon size={13} color="#059669" />
-                  <Text style={styles.paidDownloadPurchasedText}>Buka Gambar / Dokumen ↗</Text>
+                  <Text style={styles.paidDownloadPurchasedText}>Baca PDF ↗</Text>
                 </Pressable>
               </View>
             </Pressable>
@@ -2668,133 +2874,54 @@ export default function DashboardScreen() {
           )}
         </Modal>
 
-        {/* ========================================================================= */}
-        {/* MODAL PENAMPIL DOKUMEN & FOTO/GAMBAR (Sesuai Permintaan User)             */}
-        {/* Menampilkan gambar/dokumen yang diunggah atau diunduh saat diklik         */}
-        {/* ========================================================================= */}
-        <Modal
-          visible={!!viewingDocumentNote}
-          animationType="slide"
-          presentationStyle="fullScreen"
-          onRequestClose={() => setViewingDocumentNote(null)}
-        >
-          <SafeAreaView style={styles.viewerSafeArea}>
-            {/* Top Bar Penampil */}
-            <View style={styles.viewerTopBar}>
-              <Pressable
-                style={styles.viewerBackBtn}
-                onPress={() => setViewingDocumentNote(null)}
-                accessibilityRole="button"
-                accessibilityLabel="Tutup Penampil Dokumen"
-              >
-                <Text style={styles.viewerBackBtnText}>✕ Tutup</Text>
-              </Pressable>
-              <View style={styles.viewerTitleCol}>
-                <Text style={styles.viewerMainTitle} numberOfLines={1}>
-                  {viewingDocumentNote?.title || 'Penampil Berkas Catatan'}
-                </Text>
-                <Text style={styles.viewerSubTitle}>
-                  {viewingDocumentNote?.course} • {viewingDocumentNote?.semester}
-                </Text>
-              </View>
-            </View>
+        {/* MODAL DETAIL MATA KULIAH (INFO DOSEN + PENGALAMAN + CATATAN TERKAIT) */}
+        <CourseDetailModal
+          course={selectedCourse}
+          relatedNotes={relatedNotesForSelectedCourse}
+          currentUserName={globalDisplayName}
+          onClose={() => setSelectedCourseCode(null)}
+          onSelectNote={(note: NoteItem) => {
+            setSelectedCourseCode(null);
+            setSelectedNoteIdForDetail(note.id);
+          }}
+          onAddExperience={handleAddCourseExperience}
+        />
 
-            <ScrollView contentContainerStyle={styles.viewerScrollContent} showsVerticalScrollIndicator={false}>
-              {/* Card Tampilan Foto / Gambar / Berkas */}
-              <View style={styles.viewerMediaCard}>
-                <View style={styles.viewerTagRow}>
-                  <View style={styles.viewerFilePill}>
-                    <Text style={styles.viewerFilePillText} numberOfLines={1}>
-                      📎 {viewingDocumentNote?.fileName || `${viewingDocumentNote?.title || 'Catatan'}.pdf`}
-                    </Text>
-                  </View>
-                  <View style={styles.viewerVerifiedBadge}>
-                    <Text style={styles.viewerVerifiedText}>✓ Berkas Dibuka</Text>
-                  </View>
-                </View>
+        {/* MODAL DETAIL CATATAN (UPVOTE + BOOKMARK + BELI / BACA PDF) */}
+        <NoteDetailModal
+          note={selectedNoteForDetail}
+          diffConfig={
+            selectedNoteForDetail ? DIFFICULTY_CONFIG[selectedNoteForDetail.difficulty] : undefined
+          }
+          isUpvoted={
+            selectedNoteForDetail ? upvotedNoteIds.includes(selectedNoteForDetail.id) : false
+          }
+          onClose={() => setSelectedNoteIdForDetail(null)}
+          onToggleUpvote={handleToggleUpvote}
+          onToggleBookmark={handleToggleBookmark}
+          onDownloadOrBuy={handleInitiateDownload}
+          onReadPdf={(note: NoteItem) => {
+            setSelectedNoteIdForDetail(null);
+            setViewingDocumentNote(note);
+          }}
+        />
 
-                {/* Tampilan Gambar Asli (Lazy Loaded & Resized 720px via expo-image) */}
-                {viewingDocumentNote?.fileUri || viewingDocumentNote?.imageUrl ? (
-                  <View style={styles.viewerImageFrame}>
-                    <ExpoImage
-                      source={{
-                        uri: getOptimizedImageUrl(
-                          viewingDocumentNote.fileUri || viewingDocumentNote.imageUrl,
-                          'detail'
-                        ),
-                      }}
-                      style={styles.viewerMainImage}
-                      contentFit="contain"
-                      cachePolicy={OPTIMIZED_IMAGE_CACHE_POLICY}
-                      transition={200}
-                    />
-                  </View>
-                ) : (
-                  /* Stylized Document Sheet jika berupa file dokumen */
-                  <View style={styles.viewerDocFrame}>
-                    <View style={styles.viewerDocIconCircle}>
-                      <Text style={{ fontSize: 44 }}>📄</Text>
-                    </View>
-                    <Text style={styles.viewerDocTitle}>{viewingDocumentNote?.title}</Text>
-                    <Text style={styles.viewerDocPages}>{viewingDocumentNote?.pages || 24} Halaman Dokumen Lengkap</Text>
-                    <View style={styles.viewerDocLines}>
-                      <View style={styles.viewerDocLineItem} />
-                      <View style={[styles.viewerDocLineItem, { width: '85%' }]} />
-                      <View style={[styles.viewerDocLineItem, { width: '70%' }]} />
-                      <View style={[styles.viewerDocLineItem, { width: '92%' }]} />
-                    </View>
-                  </View>
-                )}
+        {/* MODAL RIWAYAT UNDUHAN (PROFIL -> RIWAYAT UNDUHAN -> BACA PDF) */}
+        <DownloadHistoryModal
+          visible={isDownloadHistoryVisible}
+          downloadedNotes={downloadedNotes}
+          onClose={() => setIsDownloadHistoryVisible(false)}
+          onReadPdf={(note: NoteItem) => {
+            setIsDownloadHistoryVisible(false);
+            setViewingDocumentNote(note);
+          }}
+        />
 
-                <Text style={styles.viewerTapHint}>
-                  🔍 Gambar / berkas yang Anda unggah berhasil dimuat dan siap dibaca.
-                </Text>
-              </View>
-
-              {/* Card Detail Metadata Catatan */}
-              <View style={styles.viewerMetaCard}>
-                <Text style={styles.viewerMetaSectionTitle}>Informasi Catatan</Text>
-                <Text style={styles.viewerMetaDesc}>
-                  {viewingDocumentNote?.description || 'Rangkuman materi perkuliahan lengkap untuk persiapan ujian dan praktikum.'}
-                </Text>
-
-                <View style={styles.viewerMetaGrid}>
-                  <View style={styles.viewerMetaBox}>
-                    <Text style={styles.viewerMetaLabel}>Pengunggah</Text>
-                    <Text style={styles.viewerMetaVal}>
-                      {viewingDocumentNote?.author || 'Saya'}
-                    </Text>
-                  </View>
-                  <View style={styles.viewerMetaBox}>
-                    <Text style={styles.viewerMetaLabel}>Mata Kuliah</Text>
-                    <Text style={styles.viewerMetaVal}>
-                      {viewingDocumentNote?.courseCode || 'IF'}
-                    </Text>
-                  </View>
-                  <View style={styles.viewerMetaBox}>
-                    <Text style={styles.viewerMetaLabel}>Halaman</Text>
-                    <Text style={styles.viewerMetaVal}>
-                      {viewingDocumentNote?.pages || 24} Hal.
-                    </Text>
-                  </View>
-                  <View style={styles.viewerMetaBox}>
-                    <Text style={styles.viewerMetaLabel}>Akses</Text>
-                    <Text style={styles.viewerMetaVal}>
-                      {viewingDocumentNote?.purchased ? 'Milik Anda' : 'Terbit'}
-                    </Text>
-                  </View>
-                </View>
-
-                <Pressable
-                  style={styles.viewerDismissBtn}
-                  onPress={() => setViewingDocumentNote(null)}
-                >
-                  <Text style={styles.viewerDismissBtnText}>Kembali ke Halaman Sebelumnya</Text>
-                </Pressable>
-              </View>
-            </ScrollView>
-          </SafeAreaView>
-        </Modal>
+        {/* MODAL BACA PDF DI APLIKASI (IN-APP PDF & DOCUMENT READER) */}
+        <InAppPdfReaderModal
+          note={viewingDocumentNote}
+          onClose={() => setViewingDocumentNote(null)}
+        />
       </View>
     </View>
   );

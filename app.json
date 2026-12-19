@@ -1,16 +1,21 @@
 {
   "expo": {
-    "name": "project_mobile",
-    "slug": "project_mobile",
+    "name": "SIMAK",
+    "slug": "simak",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
-    "scheme": "projectmobile",
+    "scheme": "simak",
     "userInterfaceStyle": "automatic",
     "ios": {
-      "icon": "./assets/expo.icon"
+      "icon": "./assets/expo.icon",
+      "bundleIdentifier": "com.umm.simak",
+      "buildNumber": "1",
+      "supportsTablet": true
     },
     "android": {
+      "package": "com.umm.simak",
+      "versionCode": 1,
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
@@ -36,7 +41,9 @@
       [
         "expo-location",
         {
-          "locationAlwaysAndWhenInUsePermission": "Izinkan SIMAK mengakses lokasi untuk rekomendasi materi belajar di Gedung Informatika."
+          "locationWhenInUsePermission": "Izinkan SIMAK mengakses lokasi saat aplikasi digunakan untuk menampilkan posisi perangkat dan spot materi kampus.",
+          "isIosBackgroundLocationEnabled": false,
+          "isAndroidBackgroundLocationEnabled": false
         }
       ],
       [
@@ -51,6 +58,9 @@
     "experiments": {
       "typedRoutes": true,
       "reactCompiler": true
+    },
+    "extra": {
+      "appEnv": "development"
     }
   }
 }

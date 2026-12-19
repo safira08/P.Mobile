@@ -23,11 +23,15 @@ export interface BerandaNoteData {
   course: string;
   courseCode: string;
   semester: string;
+  lecturer?: string;
   pages: number;
   author: string;
+  upvotes?: number;
   price: number;
   purchased?: boolean;
+  bookmarked?: boolean;
   fileUri?: string;
+  fileName?: string;
   fileType?: string;
   imageUrl?: string;
 }
@@ -41,6 +45,10 @@ export interface DifficultyBadgeConfig {
 interface BerandaNoteCardProps {
   note: BerandaNoteData;
   diffConfig: DifficultyBadgeConfig;
+  isUpvoted: boolean;
+  onOpenDetail: (note: any) => void;
+  onToggleUpvote: (noteId: string) => void;
+  onToggleBookmark: (noteId: string) => void;
   onDownload: (note: any) => void;
 }
 
@@ -75,9 +83,25 @@ function formatRupiah(amount: number): string {
 function BerandaNoteCardComponent({
   note,
   diffConfig,
+  isUpvoted,
+  onOpenDetail,
+  onToggleUpvote,
+  onToggleBookmark,
   onDownload,
 }: BerandaNoteCardProps) {
   const formattedPrice = useMemo(() => formatRupiah(note.price), [note.price]);
+
+  const handleOpenDetailPress = useCallback(() => {
+    onOpenDetail(note);
+  }, [onOpenDetail, note]);
+
+  const handleUpvotePress = useCallback(() => {
+    onToggleUpvote(note.id);
+  }, [onToggleUpvote, note.id]);
+
+  const handleBookmarkPress = useCallback(() => {
+    onToggleBookmark(note.id);
+  }, [onToggleBookmark, note.id]);
 
   const handleDownloadPress = useCallback(() => {
     onDownload(note);
@@ -85,29 +109,54 @@ function BerandaNoteCardComponent({
 
   return (
     <View style={styles.noteItemCard}>
-      <View style={styles.noteCardTopRow}>
-        <View style={styles.badgesGroup}>
-          <View style={styles.codeBadge}>
-            <Text style={styles.codeBadgeText}>{note.courseCode}</Text>
+      <Pressable onPress={handleOpenDetailPress}>
+        <View style={styles.noteCardTopRow}>
+          <View style={styles.badgesGroup}>
+            <View style={styles.codeBadge}>
+              <Text style={styles.codeBadgeText}>{note.courseCode}</Text>
+            </View>
+            <View style={[styles.difficultyBadge, { backgroundColor: diffConfig.badgeBg }]}>
+              <Text style={[styles.difficultyBadgeText, { color: diffConfig.color }]}>
+                {diffConfig.label} • {formattedPrice}
+              </Text>
+            </View>
           </View>
-          <View style={[styles.difficultyBadge, { backgroundColor: diffConfig.badgeBg }]}>
-            <Text style={[styles.difficultyBadgeText, { color: diffConfig.color }]}>
-              {diffConfig.label} • {formattedPrice}
-            </Text>
-          </View>
+          <Text style={styles.timeAgoText}>{note.semester}</Text>
         </View>
-        <Text style={styles.timeAgoText}>{note.semester}</Text>
-      </View>
 
-      <Text style={styles.noteItemTitle}>{note.title}</Text>
-      <Text style={styles.noteItemDesc} numberOfLines={2}>
-        {note.description}
-      </Text>
+        <Text style={styles.noteItemTitle}>{note.title}</Text>
+        <Text style={styles.noteItemDesc} numberOfLines={2}>
+          {note.description}
+        </Text>
+        <Text style={styles.noteAuthorLabel}>
+          Oleh: {note.author} • {note.lecturer || note.course} ({note.pages} Hal.)
+        </Text>
+      </Pressable>
 
       <View style={styles.noteCardBottomRow}>
-        <Text style={styles.noteAuthorLabel}>
-          Oleh: {note.author} ({note.pages} Halaman)
-        </Text>
+        <View style={styles.quickActionsGroup}>
+          <Pressable
+            style={[styles.upvotePillBtn, isUpvoted && styles.upvotePillBtnActive]}
+            onPress={handleUpvotePress}
+            accessibilityRole="button"
+            accessibilityLabel="Upvote catatan"
+          >
+            <Text style={[styles.upvotePillText, isUpvoted && styles.upvotePillTextActive]}>
+              ▲ {note.upvotes ?? 0}
+            </Text>
+          </Pressable>
+
+          <Pressable
+            style={[styles.bookmarkPillBtn, note.bookmarked && styles.bookmarkPillBtnActive]}
+            onPress={handleBookmarkPress}
+            accessibilityRole="button"
+            accessibilityLabel="Simpan bookmark"
+          >
+            <Text style={[styles.bookmarkPillText, note.bookmarked && styles.bookmarkPillTextActive]}>
+              {note.bookmarked ? '★' : '☆'}
+            </Text>
+          </Pressable>
+        </View>
 
         <Pressable
           style={[
@@ -119,7 +168,7 @@ function BerandaNoteCardComponent({
           {note.purchased ? (
             <>
               <VerifiedCheckIcon size={13} color="#059669" />
-              <Text style={styles.paidDownloadPurchasedText}>Unduh (Milik Anda)</Text>
+              <Text style={styles.paidDownloadPurchasedText}>Baca PDF</Text>
             </>
           ) : (
             <>
@@ -201,11 +250,57 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    marginTop: 10,
   },
   noteAuthorLabel: {
     fontSize: 11.5,
     color: '#64748B',
     fontWeight: '600',
+  },
+  quickActionsGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  upvotePillBtn: {
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 9,
+  },
+  upvotePillBtnActive: {
+    backgroundColor: '#FFF7ED',
+    borderColor: '#FB923C',
+  },
+  upvotePillText: {
+    fontSize: 11.5,
+    fontWeight: '800',
+    color: '#475569',
+  },
+  upvotePillTextActive: {
+    color: '#EA580C',
+  },
+  bookmarkPillBtn: {
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 9,
+  },
+  bookmarkPillBtnActive: {
+    backgroundColor: '#EFF6FF',
+    borderColor: '#38BDF8',
+  },
+  bookmarkPillText: {
+    fontSize: 12.5,
+    fontWeight: '800',
+    color: '#64748B',
+  },
+  bookmarkPillTextActive: {
+    color: '#0284C7',
   },
   paidDownloadBtn: {
     flexDirection: 'row',
