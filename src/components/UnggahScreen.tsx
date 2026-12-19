@@ -46,6 +46,8 @@ import {
   IMAGE_PRESETS,
 } from '../utils/imageOptimizer';
 import { sendUploadSuccessNotification } from '../utils/notificationService';
+import { classifyApiError, isAbortError, safeFetchJson } from '../utils/apiClient';
+import { logger } from '../utils/logger';
 
 // ==========================================
 // TIPE DATA & INTERFACES (DTO)
@@ -424,21 +426,18 @@ export default function UnggahScreen({
 
     const fetchInitialData = async () => {
       try {
-        const [responseMK, responseSemester] = await Promise.all([
-          fetch('https://jsonplaceholder.typicode.com/posts?_limit=6', {
+        const [rawDataMK, rawDataSemester] = await Promise.all([
+          safeFetchJson<MataKuliahDTO[]>('/posts?_limit=6', {
             signal: controller.signal,
+            validate: (data): data is MataKuliahDTO[] => Array.isArray(data),
+            scope: 'UnggahScreen.fetchMataKuliah',
           }),
-          fetch('https://jsonplaceholder.typicode.com/albums?_limit=8', {
+          safeFetchJson<SemesterDTO[]>('/albums?_limit=8', {
             signal: controller.signal,
+            validate: (data): data is SemesterDTO[] => Array.isArray(data),
+            scope: 'UnggahScreen.fetchSemester',
           }),
         ]);
-
-        if (!responseMK.ok || !responseSemester.ok) {
-          throw new Error(`HTTP Error: ${responseMK.status} / ${responseSemester.status}`);
-        }
-
-        const rawDataMK: MataKuliahDTO[] = await responseMK.json();
-        const rawDataSemester: SemesterDTO[] = await responseSemester.json();
 
         if (isCancelled || controller.signal.aborted) return;
 
@@ -468,11 +467,12 @@ export default function UnggahScreen({
         if (!hasRestoredDraftRef.current && parsedListSem.length > 0) {
           setSemester((prev) => prev || parsedListSem[4] || parsedListSem[0]);
         }
-      } catch (error: any) {
-        if (error?.name === 'AbortError' || isCancelled || controller.signal.aborted) {
+      } catch (error: unknown) {
+        if (isAbortError(error) || isCancelled || controller.signal.aborted) {
           return;
         }
-        console.warn('GET API Error (Fallback diaktifkan):', error?.message);
+        const apiErr = classifyApiError(error);
+        logger.warn('UnggahScreen.fetchInitialData', apiErr.kind, apiErr.message);
         // FALLBACK DATA: Jika API gagal/error, langsung set state menggunakan data default agar UI tidak error
         setListMataKuliah(FALLBACK_MATA_KULIAH);
         setListSemester(FALLBACK_SEMESTER);
@@ -910,20 +910,17 @@ export default function UnggahScreen({
       formData.append('semester', semester);
       formData.append('tingkatKesulitan', tingkatKesulitan);
 
-      // 4. Kirim POST request ke Mock API JSONPlaceholder yang aktif
-      const response = await fetch('https://jsonplaceholder.typicode.com/posts', {
+      // 4. Kirim POST request melalui safeFetchJson (ENV.apiBaseUrl + timeout + validasi)
+      const result = await safeFetchJson<{ id?: number | string }>('/posts', {
         method: 'POST',
         body: formData,
         signal: uploadController.signal,
+        validate: (data): data is { id?: number | string } =>
+          typeof data === 'object' && data !== null,
+        scope: 'UnggahScreen.handleUpload',
       });
-
-      if (!response.ok) {
-        throw new Error(`Server status ${response.status}`);
-      }
-
-      const result = await response.json();
       if (!isMountedRef.current || uploadController.signal.aborted) return;
-      console.log('Upload berhasil ke Mock API JSONPlaceholder:', result);
+      logger.debug('UnggahScreen.handleUpload', 'Upload berhasil', result);
 
       // Susun objek catatan baru hasil API POST
       const newNoteItem = {
@@ -989,11 +986,12 @@ export default function UnggahScreen({
       });
       if (listMataKuliah.length > 0) setMataKuliah(listMataKuliah[0]);
       if (listSemester.length > 0) setSemester(listSemester[4] || listSemester[0]);
-    } catch (err: any) {
-      if (err?.name === 'AbortError' || uploadController.signal.aborted || !isMountedRef.current) {
+    } catch (err: unknown) {
+      if (isAbortError(err) || uploadController.signal.aborted || !isMountedRef.current) {
         return;
       }
-      console.warn('POST API Upload Error (Fallback Sukses diaktifkan):', err?.message);
+      const apiErr = classifyApiError(err);
+      logger.warn('UnggahScreen.handleUpload', apiErr.kind, apiErr.message);
       // Fallback Data: jika koneksi internet klien terputus, tetap berikan UX sukses
       const fallbackNoteItem = {
         id: `note-${Date.now()}`,

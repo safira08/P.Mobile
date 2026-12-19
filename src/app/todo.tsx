@@ -26,6 +26,7 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import Svg, { Path } from "react-native-svg";
 import TodoItemCard, { TodoCardItem } from "../components/TodoItemCard";
+import { classifyApiError, isAbortError, safeFetchJson } from "../utils/apiClient";
 import { sendTaskNotification } from "../utils/notificationService";
 
 // ==========================================
@@ -39,7 +40,6 @@ interface TodoItem {
     userId?: number;
 }
 
-const API_BASE_URL = "https://jsonplaceholder.typicode.com";
 const TODO_PAGE_SIZE = 6;
 const COURSE_NAMES = [
     "Pemrograman Mobile",
@@ -125,6 +125,8 @@ export default function TodoListScreen() {
         };
     }, []);
 
+    const retryFetchTodosRef = useRef<(manual: boolean) => void>(() => {});
+
     // ----------------------------------------------------
     // FITUR 01 & 02: TAMPILKAN DATA API (GET) & LOADING
     // ----------------------------------------------------
@@ -141,14 +143,14 @@ export default function TodoListScreen() {
             }
 
             // JSONPlaceholder supplies task IDs; displayed titles come from the course list.
-            const response = await fetch(`${API_BASE_URL}/todos?_limit=${COURSE_NAMES.length}`, {
-                signal: controller.signal,
-            });
-            if (!response.ok) {
-                throw new Error(`Server API status: ${response.status}`);
-            }
-
-            const data: TodoItem[] = await response.json();
+            const data = await safeFetchJson<TodoItem[]>(
+                `/todos?_limit=${COURSE_NAMES.length}`,
+                {
+                    signal: controller.signal,
+                    validate: (payload): payload is TodoItem[] => Array.isArray(payload),
+                    scope: "TodoScreen.fetchTodos",
+                },
+            );
             if (!isMountedRef.current || controller.signal.aborted) return;
 
             setTodos(
@@ -159,16 +161,22 @@ export default function TodoListScreen() {
                     completed: false,
                 })),
             );
-        } catch (error: any) {
-            if (error?.name === "AbortError" || controller.signal.aborted || !isMountedRef.current) {
+        } catch (error: unknown) {
+            if (isAbortError(error) || controller.signal.aborted || !isMountedRef.current) {
                 return;
             }
+            const apiErr = classifyApiError(error);
             // FITUR 05: ERROR HANDLING DENGAN TRY/CATCH & ALERT
             Alert.alert(
-                "Gagal Memuat Data API",
-                error?.message ||
-                    "Tidak dapat terhubung ke JSONPlaceholder server. Silakan coba kembali.",
-                [{ text: "Oke" }],
+                "Gagal Memuat Data",
+                apiErr.userMessage,
+                [
+                    {
+                        text: "Coba Lagi",
+                        onPress: () => retryFetchTodosRef.current(isManualRefresh),
+                    },
+                    { text: "Tutup", style: "cancel" },
+                ],
             );
         } finally {
             if (fetchAbortControllerRef.current === controller) {
@@ -182,11 +190,19 @@ export default function TodoListScreen() {
     }, []);
 
     useEffect(() => {
-        // Load initial tasks so the screen can show its loading indicator.
-        // eslint-disable-next-line react-hooks/set-state-in-effect
-        void fetchTodos();
+        retryFetchTodosRef.current = (manual: boolean) => {
+            void fetchTodos(manual);
+        };
+    }, [fetchTodos]);
+
+    useEffect(() => {
+        // Load initial tasks asynchronously so setState is not called synchronously in effect body.
+        const timer = setTimeout(() => {
+            void fetchTodos();
+        }, 0);
 
         return () => {
+            clearTimeout(timer);
             fetchAbortControllerRef.current?.abort();
             fetchAbortControllerRef.current = null;
         };
@@ -224,8 +240,8 @@ export default function TodoListScreen() {
             setIsSubmitting(true);
             Keyboard.dismiss();
 
-            // Kirim request POST ke https://jsonplaceholder.typicode.com/todos
-            const response = await fetch(`${API_BASE_URL}/todos`, {
+            // Kirim request POST via safeFetchJson (ENV.apiBaseUrl + timeout + validasi)
+            const createdResponse = await safeFetchJson<{ id?: number }>("/todos", {
                 method: "POST",
                 headers: {
                     "Content-Type": "application/json; charset=UTF-8",
@@ -236,15 +252,10 @@ export default function TodoListScreen() {
                     userId: 1,
                 }),
                 signal: controller.signal,
+                validate: (payload): payload is { id?: number } =>
+                    typeof payload === "object" && payload !== null,
+                scope: "TodoScreen.handleAddTodo",
             });
-
-            if (!response.ok) {
-                throw new Error(
-                    `Gagal menyimpan ke server: status ${response.status}`,
-                );
-            }
-
-            const createdResponse = await response.json();
             if (!isMountedRef.current || controller.signal.aborted) return;
 
             // Tambahkan item baru langsung ke bagian teratas daftar
@@ -261,14 +272,12 @@ export default function TodoListScreen() {
 
             // Picu Push Notification untuk tugas kuliah baru (Week 10)
             sendTaskNotification(course, { id: newItem.id }).catch(() => {});
-        } catch (error: any) {
-            if (error?.name === "AbortError" || controller.signal.aborted || !isMountedRef.current) {
+        } catch (error: unknown) {
+            if (isAbortError(error) || controller.signal.aborted || !isMountedRef.current) {
                 return;
             }
-            Alert.alert(
-                "Gagal Menambah Tugas",
-                error?.message || "Terjadi kesalahan jaringan saat POST data.",
-            );
+            const apiErr = classifyApiError(error);
+            Alert.alert("Gagal Menambah Tugas", apiErr.userMessage);
         } finally {
             activeMutationControllersRef.current.delete(controller);
             if (isMountedRef.current) {
@@ -310,7 +319,7 @@ export default function TodoListScreen() {
             try {
                 // Catatan Penugasan: PATCH /todos/1 (simulasi update status selesai)
                 const targetId = todo.id <= 200 ? todo.id : 1;
-                const response = await fetch(`${API_BASE_URL}/todos/${targetId}`, {
+                await safeFetchJson(`/todos/${targetId}`, {
                     method: "PATCH",
                     headers: {
                         "Content-Type": "application/json; charset=UTF-8",
@@ -319,12 +328,10 @@ export default function TodoListScreen() {
                         completed: nextStatus,
                     }),
                     signal: controller.signal,
+                    scope: "TodoScreen.handleToggleTodo",
                 });
-                if (!response.ok) {
-                    throw new Error(`Server API status: ${response.status}`);
-                }
-            } catch (error: any) {
-                if (error?.name === "AbortError" || controller.signal.aborted || !isMountedRef.current) {
+            } catch (error: unknown) {
+                if (isAbortError(error) || controller.signal.aborted || !isMountedRef.current) {
                     return;
                 }
                 if (!nextStatus) {
@@ -363,9 +370,10 @@ export default function TodoListScreen() {
 
         try {
             const targetId = todoId <= 200 ? todoId : 1;
-            await fetch(`${API_BASE_URL}/todos/${targetId}`, {
+            await safeFetchJson(`/todos/${targetId}`, {
                 method: "DELETE",
                 signal: controller.signal,
+                scope: "TodoScreen.handleDeleteTodo",
             });
         } catch {
             // Mock API tidak memblokir hapus lokal

@@ -84,6 +84,8 @@ import {
   OPTIMIZED_IMAGE_CACHE_POLICY,
 } from '../utils/imageOptimizer';
 import { markDashboardReady } from '../utils/performanceMonitor';
+import { classifyApiError, isAbortError, safeFetchJson } from '../utils/apiClient';
+import { logger } from '../utils/logger';
 import * as Location from 'expo-location';
 import {
   calculateHaversineDistance,
@@ -1551,7 +1553,7 @@ export default function DashboardScreen() {
 
       if (offline) {
         // Mode offline: tetap tampilkan data materi tanpa memblokir layar aplikasi
-        setNotes((prev) => (prev.length > 0 ? prev : INITIAL_NOTES));
+        setNotes((prev) => (prev.length > 0 ? prev : INITIAL_NOTES_WITH_LECTURER));
         setBerandaError(null);
         return;
       }
@@ -1560,71 +1562,41 @@ export default function DashboardScreen() {
       const token = await AsyncStorage.getItem('user_token');
       if (controller.signal.aborted || !isMountedRef.current) return;
 
-      const response = await fetch(
-        'https://jsonplaceholder.typicode.com/posts?_limit=4',
-        {
-          method: 'GET',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(token ? { Authorization: `Bearer ${token}` } : {}),
-          },
-          signal: controller.signal,
-        }
-      );
+      await safeFetchJson<unknown[]>('/posts?_limit=4', {
+        method: 'GET',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        signal: controller.signal,
+        validate: (payload): payload is unknown[] => Array.isArray(payload),
+        scope: 'Dashboard.fetchBerandaNotes',
+      });
 
-      // Periksa response.ok dari fetch. Jika error HTTP (4xx / 5xx), lempar pesan error yang sesuai.
-      if (!response.ok) {
-        if (response.status >= 500) {
-          throw new Error(`Terjadi kesalahan pada server (HTTP ${response.status}). Silakan coba beberapa saat lagi.`);
-        } else if (response.status === 404) {
-          throw new Error(`Data tidak ditemukan (HTTP 404). Silakan periksa kembali tautan API.`);
-        } else if (response.status === 401 || response.status === 403) {
-          throw new Error(`Akses ditolak (HTTP ${response.status}). Sesi Anda tidak sah atau telah berakhir.`);
-        } else if (response.status >= 400) {
-          throw new Error(`Permintaan gagal diproses (HTTP ${response.status}). Periksa izin atau parameter permintaan.`);
-        } else {
-          throw new Error(`Gagal memuat data (HTTP ${response.status})`);
-        }
-      }
-
-      await response.json();
       if (controller.signal.aborted || !isMountedRef.current) return;
 
       // Hilangkan dummy post berbahasa Latin dari placeholder dan tampilkan daftar materi kuliah asli
       setNotes((prev) => {
         const cleaned = prev.filter((n) => !n.id.startsWith('api-'));
-        return cleaned.length > 0 ? cleaned : INITIAL_NOTES;
+        return cleaned.length > 0 ? cleaned : INITIAL_NOTES_WITH_LECTURER;
       });
       setBerandaError(null);
     } catch (err: unknown) {
-      if (
-        (err instanceof Error && err.name === 'AbortError') ||
-        controller.signal.aborted ||
-        !isMountedRef.current
-      ) {
+      if (isAbortError(err) || controller.signal.aborted || !isMountedRef.current) {
         return;
       }
 
-      const rawMessage = err instanceof Error ? err.message : String(err);
-      console.warn('GET API Beranda Error:', rawMessage);
+      const apiErr = classifyApiError(err);
+      logger.warn('Dashboard.fetchBerandaNotes', apiErr.kind, apiErr.message);
       setIsOffline(false);
 
-      // Tangani Network request failed jika tidak ada koneksi internet (offline)
-      const isNetworkError =
-        rawMessage.toLowerCase().includes('network request failed') ||
-        rawMessage.toLowerCase().includes('failed to fetch') ||
-        rawMessage.toLowerCase().includes('networkerror') ||
-        rawMessage.toLowerCase().includes('network error') ||
-        rawMessage.toLowerCase().includes('enotfound') ||
-        rawMessage.toLowerCase().includes('offline');
-
-      if (isNetworkError) {
+      if (apiErr.kind === 'network_offline') {
         setIsOffline(true);
         // Jangan blokir layar dengan error saat offline, tampilkan data yang ada
-        setNotes((prev) => (prev.length > 0 ? prev : INITIAL_NOTES));
+        setNotes((prev) => (prev.length > 0 ? prev : INITIAL_NOTES_WITH_LECTURER));
         setBerandaError(null);
       } else {
-        setBerandaError(rawMessage || 'Terjadi kesalahan saat memuat data.');
+        setBerandaError(apiErr.userMessage);
       }
     } finally {
       if (berandaAbortControllerRef.current === controller) {

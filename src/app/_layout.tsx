@@ -15,7 +15,7 @@ import NetInfo, { NetInfoState } from '@react-native-community/netinfo';
 import { DefaultTheme, Stack, ThemeProvider } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -28,6 +28,7 @@ import {
   View,
 } from 'react-native';
 import Svg, { Circle, Line, Path } from 'react-native-svg';
+import ErrorBoundary from '../components/ErrorBoundary';
 import { AuthProvider, useAuth } from '../context/AuthContext';
 import '../utils/performanceMonitor';
 
@@ -100,6 +101,7 @@ export default function RootLayout() {
   }, []);
 
   // Handler Coba Lagi Koneksi Internet
+  const retryHandlerRef = useRef<() => void>(() => {});
   const handleRetryConnection = useCallback(async () => {
     setIsCheckingConnection(true);
     // Beri sedikit jeda visual pemeriksaan jaringan
@@ -116,7 +118,7 @@ export default function RootLayout() {
         [
           {
             text: 'Coba Lagi',
-            onPress: () => handleRetryConnection(),
+            onPress: () => retryHandlerRef.current(),
           },
           {
             text: 'Tutup',
@@ -132,6 +134,12 @@ export default function RootLayout() {
       );
     }
   }, [checkIsOnline]);
+
+  useEffect(() => {
+    retryHandlerRef.current = () => {
+      void handleRetryConnection();
+    };
+  }, [handleRetryConnection]);
 
   useEffect(() => {
     const updateConnectionState = (state: NetInfoState) => {
@@ -176,8 +184,9 @@ export default function RootLayout() {
   }, []);
 
   return (
-    <AuthProvider>
-      <ThemeProvider value={DefaultTheme}>
+    <ErrorBoundary>
+      <AuthProvider>
+        <ThemeProvider value={DefaultTheme}>
         <PersistedStatusBar />
         <View style={styles.appShell}>
           <Stack screenOptions={{ headerShown: false }}>
@@ -297,8 +306,9 @@ export default function RootLayout() {
             </SafeAreaView>
           </Modal>
         </View>
-      </ThemeProvider>
-    </AuthProvider>
+        </ThemeProvider>
+      </AuthProvider>
+    </ErrorBoundary>
   );
 }
 
