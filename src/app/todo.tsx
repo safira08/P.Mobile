@@ -26,8 +26,10 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import Svg, { Path } from "react-native-svg";
 import TodoItemCard, { TodoCardItem } from "../components/TodoItemCard";
+import { INITIAL_COURSES_LIST } from "../data/coursesData";
 import { useResponsiveLayout } from "../hooks/useResponsiveLayout";
 import { classifyApiError, isAbortError, safeFetchJson } from "../utils/apiClient";
+import { loadPersistedTodos, savePersistedTodos } from "../utils/appDataPersistence";
 import { sendTaskNotification } from "../utils/notificationService";
 
 // ==========================================
@@ -42,14 +44,17 @@ interface TodoItem {
 }
 
 const TODO_PAGE_SIZE = 6;
-const COURSE_NAMES = [
-    "Pemrograman Mobile",
-    "Struktur Data & Algoritma",
-    "Basis Data Terdistribusi",
-    "Jaringan Komputer",
-    "Kecerdasan Buatan & ML",
-    "Rekayasa Perangkat Lunak",
-];
+const COURSE_NAMES = INITIAL_COURSES_LIST.slice(0, 6).map((c) => c.name);
+
+function inferCourseFromTitle(title: string): string {
+    const lower = title.toLocaleLowerCase("id-ID");
+    const matched = INITIAL_COURSES_LIST.find(
+        (c) =>
+            lower.includes(c.name.toLocaleLowerCase("id-ID")) ||
+            lower.includes(c.code.toLocaleLowerCase("id-ID")),
+    );
+    return matched ? matched.name : "Tugas Kuliah";
+}
 
 // ==========================================
 // KOMPONEN IKON SVG
@@ -144,6 +149,16 @@ export default function TodoListScreen() {
                 setLoading(true);
             }
 
+            // Jika belum manual refresh, utamakan data yang tersimpan permanen di AsyncStorage
+            if (!isManualRefresh) {
+                const persisted = await loadPersistedTodos();
+                if (!isMountedRef.current || controller.signal.aborted) return;
+                if (persisted && persisted.length > 0) {
+                    setTodos(persisted);
+                    return;
+                }
+            }
+
             // JSONPlaceholder supplies task IDs; displayed titles come from the course list.
             const data = await safeFetchJson<TodoItem[]>(
                 `/todos?_limit=${COURSE_NAMES.length}`,
@@ -155,14 +170,14 @@ export default function TodoListScreen() {
             );
             if (!isMountedRef.current || controller.signal.aborted) return;
 
-            setTodos(
-                data.map((item, index) => ({
-                    ...item,
-                    title: COURSE_NAMES[index] ?? "Mata Kuliah",
-                    course: COURSE_NAMES[index],
-                    completed: false,
-                })),
-            );
+            const seededTodos: TodoItem[] = data.map((item, index) => ({
+                ...item,
+                title: `Review Materi ${COURSE_NAMES[index] ?? "Kuliah"}`,
+                course: COURSE_NAMES[index] ?? "Tugas Kuliah",
+                completed: false,
+            }));
+            setTodos(seededTodos);
+            void savePersistedTodos(seededTodos);
         } catch (error: unknown) {
             if (isAbortError(error) || controller.signal.aborted || !isMountedRef.current) {
                 return;
@@ -224,16 +239,7 @@ export default function TodoListScreen() {
             return;
         }
 
-        const course = COURSE_NAMES.find(
-            (name) => name.toLocaleLowerCase("id-ID") === trimmedTitle.toLocaleLowerCase("id-ID"),
-        );
-        if (!course) {
-            Alert.alert(
-                "Mata Kuliah Tidak Ditemukan",
-                `Pilih salah satu mata kuliah berikut: ${COURSE_NAMES.join(", ")}.`,
-            );
-            return;
-        }
+        const course = inferCourseFromTitle(trimmedTitle);
 
         const controller = new AbortController();
         activeMutationControllersRef.current.add(controller);
@@ -243,37 +249,52 @@ export default function TodoListScreen() {
             Keyboard.dismiss();
 
             // Kirim request POST via safeFetchJson (ENV.apiBaseUrl + timeout + validasi)
-            const createdResponse = await safeFetchJson<{ id?: number }>("/todos", {
-                method: "POST",
-                headers: {
-                    "Content-Type": "application/json; charset=UTF-8",
-                },
-                body: JSON.stringify({
-                    title: trimmedTitle,
-                    completed: false,
-                    userId: 1,
-                }),
-                signal: controller.signal,
-                validate: (payload): payload is { id?: number } =>
-                    typeof payload === "object" && payload !== null,
-                scope: "TodoScreen.handleAddTodo",
-            });
+            let createdId = Date.now();
+            try {
+                const createdResponse = await safeFetchJson<{ id?: number }>("/todos", {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json; charset=UTF-8",
+                    },
+                    body: JSON.stringify({
+                        title: trimmedTitle,
+                        completed: false,
+                        userId: 1,
+                    }),
+                    signal: controller.signal,
+                    validate: (payload): payload is { id?: number } =>
+                        typeof payload === "object" && payload !== null,
+                    scope: "TodoScreen.handleAddTodo",
+                });
+                if (typeof createdResponse.id === "number") {
+                    createdId = Date.now();
+                }
+            } catch (apiError) {
+                if (isAbortError(apiError) || controller.signal.aborted) {
+                    return;
+                }
+                // Tetap simpan secara lokal ke AsyncStorage walau mock API lambat
+            }
             if (!isMountedRef.current || controller.signal.aborted) return;
 
-            // Tambahkan item baru langsung ke bagian teratas daftar
+            // Tambahkan item baru langsung ke bagian teratas daftar & simpan permanen
             const newItem: TodoItem = {
-                id: createdResponse.id || Date.now(),
-                title: course,
+                id: createdId,
+                title: trimmedTitle,
                 completed: false,
                 course,
                 userId: 1,
             };
 
-            setTodos((prev) => [newItem, ...prev]);
+            setTodos((prev) => {
+                const updated = [newItem, ...prev];
+                void savePersistedTodos(updated);
+                return updated;
+            });
             setInputText("");
 
             // Picu Push Notification untuk tugas kuliah baru (Week 10)
-            sendTaskNotification(course, { id: newItem.id }).catch(() => {});
+            sendTaskNotification(trimmedTitle, { id: newItem.id }).catch(() => {});
         } catch (error: unknown) {
             if (isAbortError(error) || controller.signal.aborted || !isMountedRef.current) {
                 return;
@@ -297,29 +318,20 @@ export default function TodoListScreen() {
         async (todo: TodoCardItem) => {
             const nextStatus = !todo.completed;
 
-            // 1. Langsung update status di layar (Centang/Uncentang instan)
-            setTodos((prev) =>
-                prev.map((item) =>
+            // 1. Langsung update status di layar & simpan ke AsyncStorage
+            setTodos((prev) => {
+                const updated = prev.map((item) =>
                     item.id === todo.id ? { ...item, completed: nextStatus } : item,
-                ),
-            );
+                );
+                void savePersistedTodos(updated);
+                return updated;
+            });
 
-            if (nextStatus) {
-                router.push({
-                    pathname: "/unggah",
-                    params: {
-                        mataKuliah: todo.course ?? todo.title,
-                        returnToTodo: "true",
-                    },
-                });
-            }
-
-            // 2. Kirim update ke server API via PATCH
+            // 2. Kirim update ke server API via PATCH di background
             const controller = new AbortController();
             activeMutationControllersRef.current.add(controller);
 
             try {
-                // Catatan Penugasan: PATCH /todos/1 (simulasi update status selesai)
                 const targetId = todo.id <= 200 ? todo.id : 1;
                 await safeFetchJson(`/todos/${targetId}`, {
                     method: "PATCH",
@@ -332,39 +344,25 @@ export default function TodoListScreen() {
                     signal: controller.signal,
                     scope: "TodoScreen.handleToggleTodo",
                 });
-            } catch (error: unknown) {
-                if (isAbortError(error) || controller.signal.aborted || !isMountedRef.current) {
-                    return;
-                }
-                if (!nextStatus) {
-                    setTodos((prev) =>
-                        prev.map((item) =>
-                            item.id === todo.id
-                                ? { ...item, completed: todo.completed }
-                                : item,
-                        ),
-                    );
-                }
-                Alert.alert(
-                    "Status Tugas",
-                    nextStatus
-                        ? "Tugas tetap dibuka untuk diunggah, tetapi status server gagal diperbarui."
-                        : "Gagal memperbarui status ke server API.",
-                );
+            } catch {
+                // Status sudah tersimpan secara lokal di AsyncStorage
             } finally {
                 activeMutationControllersRef.current.delete(controller);
             }
         },
-        [router],
+        [],
     );
 
     // ----------------------------------------------------
-    // FITUR HAPUS TUGAS (DELETE LANGSUNG)
-    // Klik icon tempat sampah -> tugas terhapus langsung dari daftar
+    // FITUR HAPUS TUGAS (DELETE LANGSUNG + PERSIST)
     // ----------------------------------------------------
     const handleDeleteTodo = useCallback(async (todoId: number) => {
-        // 1. Langsung hapus dari daftar di layar
-        setTodos((prev) => prev.filter((item) => item.id !== todoId));
+        // 1. Langsung hapus dari daftar di layar & simpan ke AsyncStorage
+        setTodos((prev) => {
+            const updated = prev.filter((item) => item.id !== todoId);
+            void savePersistedTodos(updated);
+            return updated;
+        });
 
         // 2. Kirim request DELETE ke server API di background
         const controller = new AbortController();
@@ -463,7 +461,7 @@ export default function TodoListScreen() {
                             <View style={styles.inputContainer}>
                                 <TextInput
                                     style={styles.textInput}
-                                    placeholder="Nama mata kuliah..."
+                                    placeholder="Tambah tugas kuliah baru..."
                                     placeholderTextColor="#94A3B8"
                                     value={inputText}
                                     onChangeText={setInputText}

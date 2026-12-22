@@ -40,6 +40,8 @@ import React, {
   useState,
 } from 'react';
 import { AppState, AppStateStatus } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { APP_DATA_STORAGE_KEYS } from '../utils/appDataPersistence';
 import {
   clearAllPersistedState,
   clearSessionOnLogout,
@@ -56,13 +58,27 @@ import {
 // ==========================================
 // TIPE DATA GLOBAL STATE (TASK 01 & TASK 02)
 // ==========================================
+export type UserRole = 'mahasiswa' | 'admin';
+export type AccountVerificationStatus = 'approved' | 'pending' | 'rejected';
+
 export interface UserData {
   nama: string;
   nim: string;
   semester: string;
   jurusan: string;
   email: string;
+  role?: UserRole;
   profileImageUri?: string;
+}
+
+export interface RegisteredAccountSummary {
+  nim: string;
+  nama: string;
+  semester: string;
+  jurusan: string;
+  email: string;
+  status: AccountVerificationStatus;
+  registeredAt: string;
 }
 
 // [WEEK 11 - TASK 01] Tipe payload pembaruan profil pengguna pada Global State
@@ -97,7 +113,7 @@ export interface LifecycleLogEntry {
   action: string;
 }
 
-// Data yang disimpan di "database" in-memory (per sesi)
+// Data yang disimpan di penyimpanan akun (per sesi + AsyncStorage)
 interface StoredAccount {
   nim: string;
   passwordHash: string;
@@ -105,8 +121,26 @@ interface StoredAccount {
   semester: string;
   jurusan: string;
   email: string;
+  status: AccountVerificationStatus;
+  registeredAt: string;
   profileImageUri?: string;
 }
+
+export function isUmmInformatikaNim(nim: string): boolean {
+  return /^20\d{2}1037\d{7}$/.test(nim.trim());
+}
+
+export const ADMIN_ACCOUNT_ID = 'admin';
+const ADMIN_PASSWORD_HASH = simpleHash('admin123');
+
+export const ADMIN_USER: UserData = {
+  nama: 'Admin Informatika UMM',
+  nim: ADMIN_ACCOUNT_ID,
+  semester: 'Administrator',
+  jurusan: 'Prodi S1 Informatika UMM',
+  email: 'admin.informatika@umm.ac.id',
+  role: 'admin',
+};
 
 // Hasil register
 export type RegisterResult =
@@ -121,6 +155,8 @@ export type LoginResult =
 interface AuthContextType {
   user: UserData | null;
   isLoggedIn: boolean;
+  isAdmin: boolean;
+  registeredAccounts: RegisteredAccountSummary[];
   // [WEEK 11 - TASK 01] Global State preferensi & aksi pembaruan profil lintas halaman
   preferences: UserPreferences;
   lastProfileUpdatedAt: string | null;
@@ -139,8 +175,11 @@ interface AuthContextType {
   lastLifecycleAction: string;
   lifecycleEvents: LifecycleLogEntry[];
   isLifecycleListenerActive: boolean;
-  login: (nim: string, password: string) => LoginResult;
+  login: (nim: string, password: string, roleMode?: UserRole) => LoginResult;
   logout: () => void;
+  approveAccount: (nim: string) => void;
+  rejectAccount: (nim: string) => void;
+  deleteAccount: (nim: string) => void;
   updateProfilePhoto: (uri: string) => void;
   updateUserProfile: (updates: UpdateUserProfilePayload) => void;
   updatePreferences: (updates: Partial<UserPreferences>) => void;
@@ -180,7 +219,53 @@ export const DEFAULT_USER: UserData = {
   semester: 'Semester 5',
   jurusan: 'S1 Informatika',
   email: 'safira@webmail.umm.ac.id',
+  role: 'mahasiswa',
 };
+
+const INITIAL_SEEDED_ACCOUNTS: StoredAccount[] = [
+  {
+    nim: '202410370110233',
+    passwordHash: simpleHash('12345678'),
+    nama: 'safira',
+    semester: 'Semester 5',
+    jurusan: 'S1 Informatika',
+    email: 'safira@webmail.umm.ac.id',
+    status: 'approved',
+    registeredAt: 'Terverifikasi',
+  },
+  {
+    nim: '202410370110241',
+    passwordHash: simpleHash('12345678'),
+    nama: 'Zalda Safriza',
+    semester: 'Semester 5',
+    jurusan: 'S1 Informatika',
+    email: 'zalda@webmail.umm.ac.id',
+    status: 'pending',
+    registeredAt: 'Hari ini',
+  },
+  {
+    nim: '202410370110255',
+    passwordHash: simpleHash('12345678'),
+    nama: 'Anggun Octa',
+    semester: 'Semester 5',
+    jurusan: 'S1 Informatika',
+    email: 'anggun@webmail.umm.ac.id',
+    status: 'pending',
+    registeredAt: 'Hari ini',
+  },
+];
+
+function toAccountSummaries(accounts: StoredAccount[]): RegisteredAccountSummary[] {
+  return accounts.map((acc) => ({
+    nim: acc.nim,
+    nama: acc.nama,
+    semester: acc.semester,
+    jurusan: acc.jurusan,
+    email: acc.email,
+    status: acc.status ?? 'approved',
+    registeredAt: acc.registeredAt ?? 'Terdaftar',
+  }));
+}
 
 // ==========================================
 // HELPER: Derive semester & jurusan dari NIM UMM
@@ -295,33 +380,86 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     latestProfileUpdatedAtRef.current = lastProfileUpdatedAt;
   }, [lastProfileUpdatedAt]);
 
-  // Database akun in-memory (sudah pre-seed akun safira)
-  const accountsDb = useRef<StoredAccount[]>([
-    {
-      nim: '202410370110233',
-      passwordHash: simpleHash('12345678'),
-      nama: 'safira',
-      semester: 'Semester 5',
-      jurusan: 'S1 Informatika',
-      email: 'safira@webmail.umm.ac.id',
-    },
-  ]);
+  // Database akun (pre-seed akun safira + contoh antrean verifikasi + tersimpan di AsyncStorage)
+  const accountsDb = useRef<StoredAccount[]>(INITIAL_SEEDED_ACCOUNTS);
+  const [registeredAccounts, setRegisteredAccounts] = useState<RegisteredAccountSummary[]>(
+    () => toAccountSummaries(INITIAL_SEEDED_ACCOUNTS)
+  );
 
-  // Helper internal: sinkronkan profil yang dipulihkan ke daftar akun in-memory
-  const syncProfileToAccountsDb = useCallback((profile: UserData) => {
-    accountsDb.current = accountsDb.current.map((account) =>
-      account.nim === profile.nim
-        ? {
-            ...account,
-            nama: profile.nama,
-            jurusan: profile.jurusan,
-            semester: profile.semester,
-            email: profile.email,
-            profileImageUri: profile.profileImageUri,
-          }
-        : account
-    );
+  const persistAccountsDb = useCallback((accounts: StoredAccount[]) => {
+    setRegisteredAccounts(toAccountSummaries(accounts));
+    AsyncStorage.setItem(
+      APP_DATA_STORAGE_KEYS.REGISTERED_ACCOUNTS,
+      JSON.stringify(accounts)
+    ).catch((err) => {
+      console.warn('[AuthContext] Gagal menyimpan daftar akun terdaftar:', err);
+    });
   }, []);
+
+  // Pulihkan akun terdaftar dari AsyncStorage saat aplikasi dimulai
+  useEffect(() => {
+    let cancelled = false;
+    AsyncStorage.getItem(APP_DATA_STORAGE_KEYS.REGISTERED_ACCOUNTS)
+      .then((raw) => {
+        if (cancelled || !raw) return;
+        const parsed = JSON.parse(raw) as Partial<StoredAccount>[];
+        if (!Array.isArray(parsed)) return;
+
+        const merged = [...accountsDb.current];
+        for (const acc of parsed) {
+          if (!acc || typeof acc.nim !== 'string' || typeof acc.passwordHash !== 'string') {
+            continue;
+          }
+          const normalized: StoredAccount = {
+            nim: acc.nim,
+            passwordHash: acc.passwordHash,
+            nama: acc.nama ?? 'Mahasiswa UMM',
+            semester: acc.semester ?? deriveSemesterFromNim(acc.nim),
+            jurusan: acc.jurusan ?? deriveJurusanFromNim(acc.nim),
+            email: acc.email ?? `${acc.nim}@webmail.umm.ac.id`,
+            status:
+              acc.status === 'pending' || acc.status === 'rejected' || acc.status === 'approved'
+                ? acc.status
+                : 'approved',
+            registeredAt: acc.registeredAt ?? 'Terdaftar',
+            profileImageUri: acc.profileImageUri,
+          };
+          const idx = merged.findIndex((existing) => existing.nim === normalized.nim);
+          if (idx >= 0) {
+            merged[idx] = { ...merged[idx], ...normalized };
+          } else {
+            merged.push(normalized);
+          }
+        }
+        accountsDb.current = merged;
+        setRegisteredAccounts(toAccountSummaries(merged));
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Helper internal: sinkronkan profil yang dipulihkan ke daftar akun & AsyncStorage
+  const syncProfileToAccountsDb = useCallback(
+    (profile: UserData) => {
+      accountsDb.current = accountsDb.current.map((account) =>
+        account.nim === profile.nim
+          ? {
+              ...account,
+              nama: profile.nama,
+              jurusan: profile.jurusan,
+              semester: profile.semester,
+              email: profile.email,
+              profileImageUri: profile.profileImageUri,
+            }
+          : account
+      );
+      persistAccountsDb(accountsDb.current);
+    },
+    [persistAccountsDb]
+  );
 
   // ── [WEEK 12 - TASK 02] HYDRATION & REHYDRATION DARI ASYNCSTORAGE ──
   const applyHydratedState = useCallback(
@@ -520,7 +658,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, [syncProfileToAccountsDb]);
 
-  // ── Register ──────────────────────────────────────────────────────
+  // ── Register (Khusus Mahasiswa S1 Informatika UMM -> Masuk Antrean Admin) ──
   const register = useCallback(
     ({
       nim,
@@ -533,64 +671,158 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       email: string;
       password: string;
     }): RegisterResult => {
-      const exists = accountsDb.current.find((acc) => acc.nim === nim);
+      const cleanNim = nim.trim();
+      const cleanEmail = email.trim().toLowerCase();
+
+      if (!isUmmInformatikaNim(cleanNim)) {
+        return {
+          success: false,
+          error:
+            'NIM harus 15 digit mahasiswa S1 Informatika UMM (kode prodi 1037, mis. 202410370110xxx).',
+        };
+      }
+
+      if (!cleanEmail.endsWith('@webmail.umm.ac.id')) {
+        return {
+          success: false,
+          error: 'Gunakan email resmi kampus UMM (@webmail.umm.ac.id).',
+        };
+      }
+
+      const exists = accountsDb.current.find((acc) => acc.nim === cleanNim);
       if (exists) {
         return { success: false, error: 'Nomor Mahasiswa ini sudah terdaftar. Silakan masuk.' };
       }
 
-      const semester = deriveSemesterFromNim(nim);
-      const jurusan = deriveJurusanFromNim(nim);
+      const semester = deriveSemesterFromNim(cleanNim);
+      const jurusan = 'S1 Informatika';
+      const registeredAt = formatPersistenceTimestamp();
 
-      accountsDb.current = [
-        ...accountsDb.current,
+      const nextAccounts: StoredAccount[] = [
         {
-          nim,
+          nim: cleanNim,
           passwordHash: simpleHash(password),
           nama: nama.trim(),
           semester,
           jurusan,
-          email: email.trim().toLowerCase(),
+          email: cleanEmail,
+          status: 'pending',
+          registeredAt,
         },
+        ...accountsDb.current,
       ];
+      accountsDb.current = nextAccounts;
+      persistAccountsDb(nextAccounts);
 
       return { success: true };
     },
-    []
+    [persistAccountsDb]
   );
 
-  // ── Login ─────────────────────────────────────────────────────────
-  const login = useCallback((nim: string, password: string): LoginResult => {
-    const account = accountsDb.current.find((acc) => acc.nim === nim);
+  // ── Aksi Admin: Setujui / Tolak / Hapus Akun Mahasiswa ───────────
+  const approveAccount = useCallback(
+    (nim: string) => {
+      const nextAccounts: StoredAccount[] = accountsDb.current.map((acc) =>
+        acc.nim === nim ? { ...acc, status: 'approved' } : acc
+      );
+      accountsDb.current = nextAccounts;
+      persistAccountsDb(nextAccounts);
+    },
+    [persistAccountsDb]
+  );
 
-    if (!account || account.passwordHash !== simpleHash(password)) {
-      return { success: false, error: 'Nomor Mahasiswa atau kata sandi salah' };
-    }
+  const rejectAccount = useCallback(
+    (nim: string) => {
+      if (nim === DEFAULT_USER.nim) return;
+      const nextAccounts: StoredAccount[] = accountsDb.current.map((acc) =>
+        acc.nim === nim ? { ...acc, status: 'rejected' } : acc
+      );
+      accountsDb.current = nextAccounts;
+      persistAccountsDb(nextAccounts);
+    },
+    [persistAccountsDb]
+  );
 
-    const userData: UserData = {
-      nama: account.nama,
-      nim: account.nim,
-      semester: account.semester,
-      jurusan: account.jurusan,
-      email: account.email,
-      profileImageUri: account.profileImageUri,
-    };
+  const deleteAccount = useCallback(
+    (nim: string) => {
+      if (nim === DEFAULT_USER.nim) return;
+      const nextAccounts = accountsDb.current.filter((acc) => acc.nim !== nim);
+      accountsDb.current = nextAccounts;
+      persistAccountsDb(nextAccounts);
+    },
+    [persistAccountsDb]
+  );
 
-    setUser(userData);
-    latestUserRef.current = userData;
-    setHasActiveSession(true);
+  // ── Login (Mendukung Peran Mahasiswa & Admin) ─────────────────────
+  const login = useCallback(
+    (nim: string, password: string, roleMode: UserRole = 'mahasiswa'): LoginResult => {
+      const cleanId = nim.trim();
 
-    // [WEEK 12 - TASK 02] Pertahankan profil non-sensitif pengguna di AsyncStorage
-    savePersistedUserProfile(userData, latestProfileUpdatedAtRef.current)
-      .then((savedAt) => {
-        setLastPersistedAt(savedAt);
-        setHasPersistedData(true);
-      })
-      .catch((err) => {
-        console.warn('[StatePersistence] Gagal menyimpan profil saat login:', err);
-      });
+      // Login sebagai Admin Informatika UMM
+      if (roleMode === 'admin' || cleanId.toLowerCase() === ADMIN_ACCOUNT_ID) {
+        if (
+          cleanId.toLowerCase() !== ADMIN_ACCOUNT_ID ||
+          simpleHash(password) !== ADMIN_PASSWORD_HASH
+        ) {
+          return { success: false, error: 'ID Admin atau kata sandi salah.' };
+        }
 
-    return { success: true, user: userData };
-  }, []);
+        setUser(ADMIN_USER);
+        latestUserRef.current = ADMIN_USER;
+        setHasActiveSession(true);
+        return { success: true, user: ADMIN_USER };
+      }
+
+      const account = accountsDb.current.find((acc) => acc.nim === cleanId);
+
+      if (!account || account.passwordHash !== simpleHash(password)) {
+        return { success: false, error: 'Nomor Mahasiswa atau kata sandi salah' };
+      }
+
+      if (account.status === 'pending') {
+        return {
+          success: false,
+          error:
+            'Akun Anda sedang menunggu verifikasi Admin Informatika UMM. Silakan tunggu hingga disetujui.',
+        };
+      }
+
+      if (account.status === 'rejected') {
+        return {
+          success: false,
+          error:
+            'Pendaftaran akun Anda ditolak Admin. Pastikan Anda mahasiswa aktif S1 Informatika UMM.',
+        };
+      }
+
+      const userData: UserData = {
+        nama: account.nama,
+        nim: account.nim,
+        semester: account.semester,
+        jurusan: account.jurusan,
+        email: account.email,
+        role: 'mahasiswa',
+        profileImageUri: account.profileImageUri,
+      };
+
+      setUser(userData);
+      latestUserRef.current = userData;
+      setHasActiveSession(true);
+
+      // [WEEK 12 - TASK 02] Pertahankan profil non-sensitif pengguna di AsyncStorage
+      savePersistedUserProfile(userData, latestProfileUpdatedAtRef.current)
+        .then((savedAt) => {
+          setLastPersistedAt(savedAt);
+          setHasPersistedData(true);
+        })
+        .catch((err) => {
+          console.warn('[StatePersistence] Gagal menyimpan profil saat login:', err);
+        });
+
+      return { success: true, user: userData };
+    },
+    []
+  );
 
   // ── Logout ────────────────────────────────────────────────────────
   const logout = useCallback(() => {
@@ -741,6 +973,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const contextValue = useMemo<AuthContextType>(
     () => ({
       user,
+      isAdmin: user?.role === 'admin',
+      registeredAccounts,
       preferences,
       lastProfileUpdatedAt,
       isHydrated,
@@ -758,6 +992,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       isLifecycleListenerActive,
       login,
       logout,
+      approveAccount,
+      rejectAccount,
+      deleteAccount,
       updateProfilePhoto,
       updateUserProfile,
       updatePreferences,
@@ -769,6 +1006,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }),
     [
       user,
+      registeredAccounts,
       preferences,
       lastProfileUpdatedAt,
       isHydrated,
@@ -786,6 +1024,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       isLifecycleListenerActive,
       login,
       logout,
+      approveAccount,
+      rejectAccount,
+      deleteAccount,
       updateProfilePhoto,
       updateUserProfile,
       updatePreferences,

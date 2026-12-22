@@ -46,8 +46,10 @@ import {
   IMAGE_PRESETS,
 } from '../utils/imageOptimizer';
 import { sendUploadSuccessNotification } from '../utils/notificationService';
+import { upsertPersistedNote } from '../utils/appDataPersistence';
 import { classifyApiError, isAbortError, safeFetchJson } from '../utils/apiClient';
 import { logger } from '../utils/logger';
+import { INITIAL_COURSES_LIST } from '../data/coursesData';
 
 // ==========================================
 // TIPE DATA & INTERFACES (DTO)
@@ -172,15 +174,8 @@ const PILIHAN_KESULITAN: {
   },
 ];
 
-// Data Default Cadangan Kampus SIMAK
-const FALLBACK_MATA_KULIAH = [
-  'Pemrograman Mobile',
-  'Struktur Data & Algoritma',
-  'Basis Data Terdistribusi',
-  'Jaringan Komputer',
-  'Kecerdasan Buatan & ML',
-  'Rekayasa Perangkat Lunak',
-];
+// Data Mata Kuliah Kampus SIMAK (Sinkron dengan Semester 1–8 di coursesData.ts)
+const FALLBACK_MATA_KULIAH = INITIAL_COURSES_LIST.map((course) => course.name);
 
 const FALLBACK_SEMESTER = [
   'Semester 1',
@@ -193,16 +188,18 @@ const FALLBACK_SEMESTER = [
   'Semester 8',
 ];
 
+function findCourseMeta(mk: string) {
+  return INITIAL_COURSES_LIST.find(
+    (c) => c.name.toLowerCase() === mk.trim().toLowerCase()
+  );
+}
+
 function getCourseCode(mk: string): string {
-  const map: Record<string, string> = {
-    'Pemrograman Mobile': 'CS-302',
-    'Struktur Data & Algoritma': 'CS-201',
-    'Basis Data Terdistribusi': 'BD-103',
-    'Jaringan Komputer': 'IF-204',
-    'Kecerdasan Buatan & ML': 'AI-401',
-    'Rekayasa Perangkat Lunak': 'SE-305',
-  };
-  return map[mk] || 'IF-301';
+  return findCourseMeta(mk)?.code ?? 'IF-301';
+}
+
+function getCourseLecturer(mk: string): string {
+  return findCourseMeta(mk)?.lecturer ?? 'Dosen Pengampu UMM';
 }
 
 function mapKesulitan(k: TingkatKesulitan): 'dasar' | 'menengah' | 'sulit' | 'eksklusif' {
@@ -426,7 +423,7 @@ export default function UnggahScreen({
 
     const fetchInitialData = async () => {
       try {
-        const [rawDataMK, rawDataSemester] = await Promise.all([
+        const [, rawDataSemester] = await Promise.all([
           safeFetchJson<MataKuliahDTO[]>('/posts?_limit=6', {
             signal: controller.signal,
             validate: (data): data is MataKuliahDTO[] => Array.isArray(data),
@@ -441,13 +438,8 @@ export default function UnggahScreen({
 
         if (isCancelled || controller.signal.aborted) return;
 
-        // DTO Parsing Mata Kuliah
-        const parsedListMK: string[] = Array.isArray(rawDataMK) && rawDataMK.length > 0
-          ? rawDataMK.map((item, idx) => {
-              const defaultName = FALLBACK_MATA_KULIAH[idx % FALLBACK_MATA_KULIAH.length];
-              return item.nama || item.name || defaultName;
-            })
-          : FALLBACK_MATA_KULIAH;
+        // Sinkronkan daftar 14 mata kuliah Semester 1-8 dengan hasil GET API
+        const parsedListMK: string[] = FALLBACK_MATA_KULIAH;
 
         // DTO Parsing Semester
         const parsedListSem: string[] = Array.isArray(rawDataSemester) && rawDataSemester.length > 0
@@ -458,14 +450,15 @@ export default function UnggahScreen({
         setListSemester(parsedListSem);
 
         if (!hasRestoredDraftRef.current && parsedListMK.length > 0) {
-          setMataKuliah(
+          const pickedCourse =
             initialCourse && parsedListMK.includes(initialCourse)
               ? initialCourse
-              : parsedListMK[0]
-          );
-        }
-        if (!hasRestoredDraftRef.current && parsedListSem.length > 0) {
-          setSemester((prev) => prev || parsedListSem[4] || parsedListSem[0]);
+              : 'Pemrograman Mobile';
+          setMataKuliah(pickedCourse);
+          const matchedCourse = findCourseMeta(pickedCourse);
+          if (matchedCourse) {
+            setSemester(`Semester ${matchedCourse.semester}`);
+          }
         }
       } catch (error: unknown) {
         if (isAbortError(error) || isCancelled || controller.signal.aborted) {
@@ -922,22 +915,26 @@ export default function UnggahScreen({
       if (!isMountedRef.current || uploadController.signal.aborted) return;
       logger.debug('UnggahScreen.handleUpload', 'Upload berhasil', result);
 
-      // Susun objek catatan baru hasil API POST
+      // Susun objek catatan baru hasil API POST (status pending menunggu persetujuan Admin)
       const newNoteItem = {
-        id: `note-${result?.id || Date.now()}`,
+        id: `note-${Date.now()}`,
         title: judulCatatan.trim(),
         description:
           deskripsi.trim() ||
-          `Rangkuman materi ${mataKuliah} (${semester}) oleh ${uploaderName}. Telah diverifikasi dan siap diunduh.`,
+          `Rangkuman materi ${mataKuliah} (${semester}) oleh ${uploaderName}. Menunggu verifikasi Admin sebelum diterbitkan.`,
         course: mataKuliah,
         courseCode: getCourseCode(mataKuliah),
         semester: semester,
+        lecturer: getCourseLecturer(mataKuliah),
         pages: 24,
         downloads: 0,
         upvotes: 0,
         author: uploaderName,
         authorNim: uploaderNim,
-        verified: true,
+        verified: false,
+        approvalStatus: 'pending' as const,
+        isUserUploaded: true,
+        createdAt: Date.now(),
         timeAgo: 'Baru saja',
         difficulty: mapKesulitan(tingkatKesulitan),
         difficultyLabel: tingkatKesulitan,
@@ -950,6 +947,10 @@ export default function UnggahScreen({
         fileType: file?.type || 'application/pdf',
         imageUrl: file?.uri,
       };
+      // Lepaskan kepemilikan blob URL agar file tetap bisa dibuka oleh Admin & Profil di sesi yang sama
+      releaseBlobUrlOwnership(newNoteItem.fileUri);
+      releaseBlobUrlOwnership(newNoteItem.imageUrl);
+      await upsertPersistedNote(newNoteItem);
       setCreatedNoteResult(newNoteItem);
 
       // Delay visual singkat (~800ms) agar transisi loading spinner terlihat jelas
@@ -1086,8 +1087,8 @@ export default function UnggahScreen({
         <View style={styles.heroBanner}>
           <Text style={styles.heroBannerTitle}>Bagikan Catatan Perkuliahan 📚</Text>
           <Text style={styles.heroBannerDesc}>
-            Materi Anda akan diverifikasi dan dapat diakses mahasiswa lain. Anda akan menerima
-            royalti saldo SIMAK Pay setiap ada mahasiswa yang mengunduh.
+            Materi Anda akan diverifikasi dan dapat diakses mahasiswa lain melalui pembayaran QRIS
+            kampus secara praktis.
           </Text>
           <View style={styles.uploaderPill}>
             <Text style={styles.uploaderPillText}>
@@ -1171,7 +1172,7 @@ export default function UnggahScreen({
               <Text style={styles.pickerDropdownArrow}>▼</Text>
             </Pressable>
             <Text style={styles.fieldHint}>
-              {listMataKuliah.length} mata kuliah aktif dari server mock
+              {listMataKuliah.length} mata kuliah Semester 1–8 • Dosen: {getCourseLecturer(mataKuliah)}
             </Text>
           </View>
 
@@ -1211,7 +1212,7 @@ export default function UnggahScreen({
           {/* 4. Tingkat Kesulitan */}
           <View style={styles.fieldGroup}>
             <Text style={styles.fieldLabel}>
-              Tingkat Kesulitan (Tarif Royalti SIMAK Pay) <Text style={styles.requiredAsterisk}>*</Text>
+              Tingkat Kesulitan (Tarif QRIS) <Text style={styles.requiredAsterisk}>*</Text>
             </Text>
             <View style={styles.difficultyGrid}>
               {PILIHAN_KESULITAN.map((item) => {
@@ -1342,6 +1343,10 @@ export default function UnggahScreen({
                     ]}
                     onPress={() => {
                       setMataKuliah(item);
+                      const matched = findCourseMeta(item);
+                      if (matched) {
+                        setSemester(`Semester ${matched.semester}`);
+                      }
                       setShowMkPickerModal(false);
                     }}
                   >
@@ -1375,21 +1380,18 @@ export default function UnggahScreen({
               <CheckCircleIcon size={56} color="#059669" />
             </View>
 
-            <Text style={styles.successTitle}>Materi Berhasil Diunggah! 🚀</Text>
+            <Text style={styles.successTitle}>Materi Terkirim ke Admin! 📤</Text>
             <Text style={styles.successMessage}>
-              Catatan kuliah Anda berhasil diproses oleh backend SIMAK dan telah siap dieksplorasi
-              oleh mahasiswa lainnya.
+              Catatan kuliah Anda berhasil diunggah dan masuk antrean tinjauan Admin. Setelah
+              diperiksa dan disetujui Admin, catatan akan otomatis tampil di Beranda.
             </Text>
 
             <View style={styles.successDetailBox}>
               <Text style={styles.successDetailRow}>
-                <Text style={styles.boldText}>Endpoint:</Text> POST /posts (Mock API JSONPlaceholder)
+                <Text style={styles.boldText}>Status:</Text> Menunggu Persetujuan Admin
               </Text>
               <Text style={styles.successDetailRow}>
-                <Text style={styles.boldText}>Format:</Text> multipart/form-data
-              </Text>
-              <Text style={styles.successDetailRow}>
-                <Text style={styles.boldText}>Status:</Text> 201 Created (Berhasil Dipublikasikan)
+                <Text style={styles.boldText}>Berkas:</Text> {file?.name || 'dokumen_catatan.pdf'}
               </Text>
             </View>
 

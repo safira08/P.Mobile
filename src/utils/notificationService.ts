@@ -15,6 +15,8 @@ import * as Device from 'expo-device';
 import Constants from 'expo-constants';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
+import { STORAGE_KEYS } from './statePersistence';
+import { appendNotificationItem } from './appDataPersistence';
 
 // -------------------------------------------------------------------------
 // KONFIGURASI FOREGROUND NOTIFICATION HANDLER (Slide 9 & 13)
@@ -199,14 +201,49 @@ export async function sendTaskNotification(
   });
 }
 
+async function isNotificationsPreferenceEnabled(): Promise<boolean> {
+  try {
+    const raw = await AsyncStorage.getItem(STORAGE_KEYS.USER_PREFERENCES);
+    if (!raw) return true;
+    const parsed = JSON.parse(raw) as { notificationsEnabled?: unknown };
+    if (typeof parsed.notificationsEnabled === 'boolean') {
+      return parsed.notificationsEnabled;
+    }
+    return true;
+  } catch {
+    return true;
+  }
+}
+
 /**
  * 4. Fungsi Umum Pengiriman Notifikasi Lokal / Demo Langsung
+ * Mematuhi preferensi "Notifikasi Akademik" dari halaman Pengaturan.
  */
 export async function triggerNotificationSchedule(
   title: string,
   body: string,
   dataPayload?: Record<string, any>
 ): Promise<string> {
+  const enabled = await isNotificationsPreferenceEnabled();
+  if (!enabled) {
+    return 'disabled-by-preference';
+  }
+
+  const notifType: 'qris' | 'upload' | 'task' | 'system' =
+    dataPayload?.action === 'read_document'
+      ? 'qris'
+      : dataPayload?.action === 'view_uploaded_note'
+        ? 'upload'
+        : dataPayload?.action === 'open_todo'
+          ? 'task'
+          : 'system';
+
+  await appendNotificationItem({
+    title,
+    message: body,
+    type: notifType,
+  });
+
   // Fallback untuk Web
   if (Platform.OS === 'web') {
     if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {

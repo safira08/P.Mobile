@@ -27,17 +27,13 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
-import { useAuth } from '../context/AuthContext';
+import { isUmmInformatikaNim, useAuth, UserRole } from '../context/AuthContext';
 import { useResponsiveLayout } from '../hooks/useResponsiveLayout';
 
 // ==========================================
 // VALIDASI HELPERS
 // ==========================================
 const EMAIL_SUFFIX = '@webmail.umm.ac.id';
-
-function isValidNim(nim: string): boolean {
-  return /^\d{15}$/.test(nim.trim());
-}
 
 function isValidEmail(email: string): boolean {
   return email.trim().toLowerCase().endsWith(EMAIL_SUFFIX);
@@ -200,6 +196,7 @@ export default function LoginPage() {
   const { formMaxWidth, isSmallPhone } = useResponsiveLayout();
 
   const [activeTab, setActiveTab] = useState<'login' | 'register'>('login');
+  const [loginRole, setLoginRole] = useState<UserRole>('mahasiswa');
 
   // ── State Login ──
   const [loginNim, setLoginNim] = useState('');
@@ -209,8 +206,7 @@ export default function LoginPage() {
   const [isOffline, setIsOffline] = useState(false);
 
   useEffect(() => {
-    const updateConnectionState = (state: NetInfoState) => {
-      const offline = !state.isConnected || state.isInternetReachable === false;
+    const applyOfflineState = (offline: boolean) => {
       setIsOffline(offline);
       if (offline) {
         setLoginError('Tidak ada koneksi internet. Periksa koneksi Anda dan coba lagi.');
@@ -219,7 +215,32 @@ export default function LoginPage() {
       }
     };
 
-    NetInfo.fetch().then(updateConnectionState);
+    if (Platform.OS === 'web') {
+      const syncWeb = () => {
+        const online =
+          typeof navigator !== 'undefined' && typeof navigator.onLine === 'boolean'
+            ? navigator.onLine
+            : true;
+        applyOfflineState(!online);
+      };
+      syncWeb();
+      if (typeof window !== 'undefined') {
+        window.addEventListener('online', syncWeb);
+        window.addEventListener('offline', syncWeb);
+        return () => {
+          window.removeEventListener('online', syncWeb);
+          window.removeEventListener('offline', syncWeb);
+        };
+      }
+      return;
+    }
+
+    const updateConnectionState = (state: NetInfoState) => {
+      const offline = state.isConnected === false || state.isInternetReachable === false;
+      applyOfflineState(offline);
+    };
+
+    NetInfo.fetch().then(updateConnectionState).catch(() => {});
 
     const unsubscribe = NetInfo.addEventListener(updateConnectionState);
     return () => unsubscribe();
@@ -227,16 +248,18 @@ export default function LoginPage() {
 
   // ── Fungsi Verifikasi & Notifikasi Offline (Sprint 05) ─────────────
   const checkNetworkOnline = async (): Promise<boolean> => {
-    if (Platform.OS === 'web' && typeof navigator !== 'undefined' && typeof navigator.onLine === 'boolean') {
-      if (!navigator.onLine) {
-        setIsOffline(true);
-        return false;
-      }
+    if (Platform.OS === 'web') {
+      const online =
+        typeof navigator !== 'undefined' && typeof navigator.onLine === 'boolean'
+          ? navigator.onLine
+          : true;
+      setIsOffline(!online);
+      return online;
     }
 
     try {
       const state = await NetInfo.fetch();
-      const offline = !state.isConnected || state.isInternetReachable === false;
+      const offline = state.isConnected === false || state.isInternetReachable === false;
       setIsOffline(offline);
       return !offline;
     } catch {
@@ -313,14 +336,24 @@ export default function LoginPage() {
     }
 
     if (!loginNim.trim() || !loginPassword.trim()) {
-      setLoginError('Nomor Mahasiswa dan kata sandi wajib diisi');
+      setLoginError(
+        loginRole === 'admin'
+          ? 'ID Admin dan kata sandi wajib diisi'
+          : 'Nomor Mahasiswa dan kata sandi wajib diisi'
+      );
       return;
     }
 
-    const result = login(loginNim.trim(), loginPassword);
+    const result = login(loginNim.trim(), loginPassword, loginRole);
 
     if (!result.success) {
       setLoginError(result.error);
+      return;
+    }
+
+    // Jika login sebagai Admin -> arahkan langsung ke Dashboard Admin (/admin)
+    if (result.user?.role === 'admin') {
+      router.replace('/admin');
       return;
     }
 
@@ -364,9 +397,9 @@ export default function LoginPage() {
       errors.general = 'Semua field pendaftaran wajib diisi';
     }
 
-    // Validasi NIM: harus tepat 15 digit angka
-    if (regNim.trim() && !isValidNim(regNim)) {
-      errors.nim = 'Nomor Mahasiswa harus 15 digit';
+    // Validasi NIM: harus tepat 15 digit NIM S1 Informatika UMM (kode prodi 1037)
+    if (regNim.trim() && !isUmmInformatikaNim(regNim)) {
+      errors.nim = 'NIM harus 15 digit Informatika UMM (kode 1037, mis. 202410370110xxx)';
     }
 
     // Validasi email: harus berakhiran @webmail.umm.ac.id
@@ -386,10 +419,11 @@ export default function LoginPage() {
 
     setRegErrors({});
 
-    // Kirim ke AuthContext untuk disimpan
+    // Kirim ke AuthContext untuk disimpan ke antrean verifikasi Admin
+    const submittedNama = regNama.trim();
     const result = register({
       nim: regNim.trim(),
-      nama: regNama.trim(),
+      nama: submittedNama,
       email: regEmail.trim().toLowerCase(),
       password: regPassword,
     });
@@ -406,9 +440,9 @@ export default function LoginPage() {
     setRegPassword('');
 
     Alert.alert(
-      'Pendaftaran Berhasil! 🎉',
-      `Akun SIMAK atas nama ${regNama.trim()} berhasil dibuat.\n\nSilakan masuk menggunakan NIM dan kata sandi Anda.`,
-      [{ text: 'Masuk Sekarang', onPress: () => switchTab('login') }]
+      'Menunggu Verifikasi Admin',
+      `Pendaftaran akun atas nama ${submittedNama} telah dikirim.\n\nAdmin Informatika UMM akan memverifikasi NIM dan email Anda sebelum akun dapat digunakan untuk login.`,
+      [{ text: 'Mengerti', onPress: () => switchTab('login') }]
     );
   };
 
@@ -432,7 +466,7 @@ export default function LoginPage() {
             {/* Badge Atas */}
             <View style={styles.topBadgePill}>
               <ShieldCheckIcon size={14} color="#1D4ED8" />
-              <Text style={styles.topBadgeText}>Khusus Mahasiswa UMM</Text>
+              <Text style={styles.topBadgeText}>Khusus Mahasiswa Informatika UMM</Text>
             </View>
 
             {/* Logo */}
@@ -482,22 +516,75 @@ export default function LoginPage() {
             {/* Form Card */}
             <View style={styles.formCard}>
               {activeTab === 'login' ? (
-                // ─── FORM LOGIN ────────────────────────────────────
+                // ─── FORM LOGIN (MAHASISWA / ADMIN) ────────────────
                 <>
-                  {/* NIM */}
+                  {/* Pilihan Peran Login */}
+                  <View style={styles.roleSwitchRow}>
+                    <Pressable
+                      style={[
+                        styles.rolePill,
+                        loginRole === 'mahasiswa' && styles.rolePillActive,
+                      ]}
+                      onPress={() => {
+                        setLoginRole('mahasiswa');
+                        setLoginNim('');
+                        setLoginPassword('');
+                        setLoginError(null);
+                      }}
+                    >
+                      <Text
+                        style={[
+                          styles.rolePillText,
+                          loginRole === 'mahasiswa' && styles.rolePillTextActive,
+                        ]}
+                      >
+                        Mahasiswa
+                      </Text>
+                    </Pressable>
+
+                    <Pressable
+                      style={[
+                        styles.rolePill,
+                        loginRole === 'admin' && styles.rolePillActive,
+                      ]}
+                      onPress={() => {
+                        setLoginRole('admin');
+                        setLoginNim('');
+                        setLoginPassword('');
+                        setLoginError(null);
+                      }}
+                    >
+                      <Text
+                        style={[
+                          styles.rolePillText,
+                          loginRole === 'admin' && styles.rolePillTextActive,
+                        ]}
+                      >
+                        Admin
+                      </Text>
+                    </Pressable>
+                  </View>
+
+                  {/* NIM / ID Admin */}
                   <View style={styles.inputGroup}>
-                    <Text style={styles.inputLabel}>Nomor Mahasiswa (NIM)</Text>
+                    <Text style={styles.inputLabel}>
+                      {loginRole === 'admin' ? 'ID Admin' : 'Nomor Mahasiswa (NIM)'}
+                    </Text>
                     <View style={[styles.inputFieldWrapper, loginError ? styles.inputFieldError : null]}>
                       <IdCardIcon size={18} color={loginError ? '#DC2626' : '#6B7280'} />
                       <TextInput
                         style={styles.textInput}
-                        placeholder="Masukkan NIM Anda"
+                        placeholder={
+                          loginRole === 'admin'
+                            ? 'Masukkan ID Admin (admin)'
+                            : 'Masukkan NIM Informatika UMM'
+                        }
                         placeholderTextColor="#9CA3AF"
                         value={loginNim}
                         onChangeText={(t) => { setLoginNim(t); setLoginError(null); }}
-                        keyboardType="numeric"
+                        keyboardType={loginRole === 'admin' ? 'default' : 'numeric'}
                         autoCapitalize="none"
-                        maxLength={15}
+                        maxLength={loginRole === 'admin' ? 30 : 15}
                       />
                     </View>
                   </View>
@@ -505,16 +592,18 @@ export default function LoginPage() {
                   {/* Password */}
                   <View style={[styles.inputGroup, { marginTop: 16 }]}>
                     <View style={styles.passwordLabelRow}>
-                      <Text style={styles.inputLabel}>Password/PIC</Text>
-                      <Pressable onPress={() => Alert.alert('Lupa Kata Sandi', 'Hubungi administrator akademik atau gunakan email webmail UMM Anda untuk mereset kata sandi.')}>
-                        <Text style={styles.forgotPasswordText}>Lupa Kata Sandi?</Text>
-                      </Pressable>
+                      <Text style={styles.inputLabel}>Password</Text>
+                      {loginRole === 'mahasiswa' && (
+                        <Pressable onPress={() => Alert.alert('Lupa Kata Sandi', 'Hubungi Admin Informatika UMM melalui email webmail UMM Anda untuk mereset kata sandi.')}>
+                          <Text style={styles.forgotPasswordText}>Lupa Kata Sandi?</Text>
+                        </Pressable>
+                      )}
                     </View>
                     <View style={[styles.inputFieldWrapper, loginError ? styles.inputFieldError : null]}>
                       <LockIcon size={18} color={loginError ? '#DC2626' : '#6B7280'} />
                       <TextInput
                         style={styles.textInput}
-                        placeholder="Kata sandi Anda"
+                        placeholder={loginRole === 'admin' ? 'Kata sandi Admin' : 'Kata sandi Anda'}
                         placeholderTextColor="#9CA3AF"
                         value={loginPassword}
                         onChangeText={(t) => { setLoginPassword(t); setLoginError(null); }}
@@ -544,10 +633,12 @@ export default function LoginPage() {
                     ]}
                     onPress={handleLogin}
                     accessibilityRole="button"
-                    accessibilityLabel="Masuk"
+                    accessibilityLabel={loginRole === 'admin' ? 'Masuk sebagai Admin' : 'Masuk'}
                   >
                     <LoginIcon size={18} color="#FFFFFF" />
-                    <Text style={styles.submitButtonText}>Masuk</Text>
+                    <Text style={styles.submitButtonText}>
+                      {loginRole === 'admin' ? 'Masuk sebagai Admin' : 'Masuk'}
+                    </Text>
                   </Pressable>
                 </>
               ) : (
@@ -662,9 +753,9 @@ export default function LoginPage() {
                   {/* Info format validasi */}
                   <View style={styles.validationInfoBox}>
                     <Text style={styles.validationInfoText}>
-                      ✓ NIM harus tepat 15 digit angka{'\n'}
-                      ✓ Email harus berakhiran @webmail.umm.ac.id{'\n'}
-                      ✓ Password minimal 8 karakter
+                      ✓ NIM 15 digit S1 Informatika UMM (kode 1037){'\n'}
+                      ✓ Email wajib @webmail.umm.ac.id{'\n'}
+                      ✓ Diverifikasi Admin sebelum akun aktif
                     </Text>
                   </View>
 
@@ -801,6 +892,31 @@ const styles = StyleSheet.create({
       android: { elevation: 3 },
       default: { boxShadow: '0 4px 18px rgba(0,0,0,0.04)' },
     }),
+  },
+  roleSwitchRow: {
+    flexDirection: 'row',
+    backgroundColor: '#F1F5F9',
+    borderRadius: 10,
+    padding: 3,
+    marginBottom: 16,
+    gap: 4,
+  },
+  rolePill: {
+    flex: 1,
+    paddingVertical: 8,
+    borderRadius: 8,
+    alignItems: 'center',
+  },
+  rolePillActive: {
+    backgroundColor: '#0F2850',
+  },
+  rolePillText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#64748B',
+  },
+  rolePillTextActive: {
+    color: '#FFFFFF',
   },
   inputGroup: { width: '100%' },
   inputLabel: { fontSize: 14, fontWeight: '700', color: '#1F2937', marginBottom: 8 },

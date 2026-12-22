@@ -16,6 +16,8 @@ import React, { memo, useCallback, useMemo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 
+export type NoteApprovalStatus = 'approved' | 'pending' | 'rejected';
+
 export interface BerandaNoteData {
   id: string;
   title: string;
@@ -26,10 +28,14 @@ export interface BerandaNoteData {
   lecturer?: string;
   pages: number;
   author: string;
+  authorNim?: string;
   upvotes?: number;
   price: number;
   purchased?: boolean;
   bookmarked?: boolean;
+  approvalStatus?: NoteApprovalStatus;
+  isUserUploaded?: boolean;
+  createdAt?: number;
   fileUri?: string;
   fileName?: string;
   fileType?: string;
@@ -46,6 +52,7 @@ interface BerandaNoteCardProps {
   note: BerandaNoteData;
   diffConfig: DifficultyBadgeConfig;
   isUpvoted: boolean;
+  isOwnNote?: boolean;
   onOpenDetail: (note: any) => void;
   onToggleUpvote: (noteId: string) => void;
   onToggleBookmark: (noteId: string) => void;
@@ -84,12 +91,14 @@ function BerandaNoteCardComponent({
   note,
   diffConfig,
   isUpvoted,
+  isOwnNote = false,
   onOpenDetail,
   onToggleUpvote,
   onToggleBookmark,
   onDownload,
 }: BerandaNoteCardProps) {
   const formattedPrice = useMemo(() => formatRupiah(note.price), [note.price]);
+  const isUnlocked = Boolean(note.purchased || isOwnNote);
 
   const handleOpenDetailPress = useCallback(() => {
     onOpenDetail(note);
@@ -115,6 +124,11 @@ function BerandaNoteCardComponent({
             <View style={styles.codeBadge}>
               <Text style={styles.codeBadgeText}>{note.courseCode}</Text>
             </View>
+            {note.isUserUploaded && (
+              <View style={styles.newUploadBadge}>
+                <Text style={styles.newUploadBadgeText}>Baru</Text>
+              </View>
+            )}
             <View style={[styles.difficultyBadge, { backgroundColor: diffConfig.badgeBg }]}>
               <Text style={[styles.difficultyBadgeText, { color: diffConfig.color }]}>
                 {diffConfig.label} • {formattedPrice}
@@ -161,19 +175,21 @@ function BerandaNoteCardComponent({
         <Pressable
           style={[
             styles.paidDownloadBtn,
-            note.purchased ? styles.paidDownloadBtnPurchased : styles.paidDownloadBtnActive,
+            isUnlocked ? styles.paidDownloadBtnPurchased : styles.paidDownloadBtnActive,
           ]}
           onPress={handleDownloadPress}
         >
-          {note.purchased ? (
+          {isUnlocked ? (
             <>
               <VerifiedCheckIcon size={13} color="#059669" />
-              <Text style={styles.paidDownloadPurchasedText}>Baca PDF</Text>
+              <Text style={styles.paidDownloadPurchasedText}>
+                {isOwnNote ? 'Milik Anda • Baca' : 'Baca PDF'}
+              </Text>
             </>
           ) : (
             <>
               <LockIcon size={13} color="#FFFFFF" />
-              <Text style={styles.paidDownloadText}>Beli & Unduh ({formattedPrice})</Text>
+              <Text style={styles.paidDownloadText}>Bayar QRIS ({formattedPrice})</Text>
             </>
           )}
         </Pressable>
@@ -218,6 +234,17 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '800',
     color: '#0369A1',
+  },
+  newUploadBadge: {
+    backgroundColor: '#FFF7ED',
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    borderRadius: 8,
+  },
+  newUploadBadgeText: {
+    fontSize: 10.5,
+    fontWeight: '800',
+    color: '#EA580C',
   },
   difficultyBadge: {
     paddingHorizontal: 8,

@@ -15,6 +15,7 @@ interface NoteDetailModalProps {
   note: BerandaNoteData | null;
   diffConfig?: DifficultyBadgeConfig;
   isUpvoted: boolean;
+  isOwnNote?: boolean;
   onClose: () => void;
   onToggleUpvote: (noteId: string) => void;
   onToggleBookmark: (noteId: string) => void;
@@ -26,6 +27,7 @@ function NoteDetailModalComponent({
   note,
   diffConfig,
   isUpvoted,
+  isOwnNote = false,
   onClose,
   onToggleUpvote,
   onToggleBookmark,
@@ -36,7 +38,7 @@ function NoteDetailModalComponent({
     return null;
   }
 
-  const canReadDirectly = Boolean(note.purchased);
+  const canReadDirectly = Boolean(note.purchased || isOwnNote);
 
   return (
     <Modal
@@ -118,16 +120,18 @@ function NoteDetailModalComponent({
               </Pressable>
             </View>
 
-            {/* Aksi Utama: Baca PDF atau Beli & Unduh */}
+            {/* Aksi Utama: Baca PDF atau Bayar via QRIS */}
             {canReadDirectly ? (
               <Pressable style={styles.readPdfBtn} onPress={() => onReadPdf(note)}>
-                <Text style={styles.readPdfBtnText}>📄 Baca PDF di Aplikasi</Text>
+                <Text style={styles.readPdfBtnText}>
+                  {isOwnNote ? '📄 Catatan Anda — Baca PDF' : '📄 Baca PDF di Aplikasi'}
+                </Text>
               </Pressable>
             ) : (
               <View style={styles.actionStack}>
                 <Pressable style={styles.buyBtn} onPress={() => onDownloadOrBuy(note)}>
                   <Text style={styles.buyBtnText}>
-                    🔒 Beli & Unduh (Rp{note.price.toLocaleString('id-ID')})
+                    💳 Bayar QRIS & Unduh (Rp{note.price.toLocaleString('id-ID')})
                   </Text>
                 </Pressable>
                 <Pressable style={styles.previewBtn} onPress={() => onReadPdf(note)}>

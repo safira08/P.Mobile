@@ -88,12 +88,17 @@ export default function RootLayout() {
 
   // Verifikasi Aktif Koneksi Internet
   const checkIsOnline = useCallback(async (): Promise<boolean> => {
-    if (Platform.OS === 'web' && typeof navigator !== 'undefined' && typeof navigator.onLine === 'boolean') {
-      if (!navigator.onLine) return false;
+    // Pada Web, gunakan navigator.onLine (NetInfo.isInternetReachable sering false-positive karena CORS browser)
+    if (Platform.OS === 'web') {
+      if (typeof navigator !== 'undefined' && typeof navigator.onLine === 'boolean') {
+        return navigator.onLine;
+      }
+      return true;
     }
+
     try {
       const state = await NetInfo.fetch();
-      const offline = !state.isConnected || state.isInternetReachable === false;
+      const offline = state.isConnected === false || state.isInternetReachable === false;
       return !offline;
     } catch {
       return false;
@@ -142,38 +147,40 @@ export default function RootLayout() {
   }, [handleRetryConnection]);
 
   useEffect(() => {
-    const updateConnectionState = (state: NetInfoState) => {
-      let offline = !state.isConnected || state.isInternetReachable === false;
-      if (Platform.OS === 'web' && typeof navigator !== 'undefined' && typeof navigator.onLine === 'boolean') {
-        if (!navigator.onLine) offline = true;
+    // Khusus Web: andalkan navigator.onLine + event browser online/offline agar tidak false-positive oleh CORS NetInfo
+    if (Platform.OS === 'web') {
+      const syncWebOnline = () => {
+        const online =
+          typeof navigator !== 'undefined' && typeof navigator.onLine === 'boolean'
+            ? navigator.onLine
+            : true;
+        setIsAppOffline(!online);
+      };
+
+      syncWebOnline();
+
+      if (typeof window !== 'undefined') {
+        window.addEventListener('online', syncWebOnline);
+        window.addEventListener('offline', syncWebOnline);
+        return () => {
+          window.removeEventListener('online', syncWebOnline);
+          window.removeEventListener('offline', syncWebOnline);
+        };
       }
+      return;
+    }
+
+    // Android / iOS Native: gunakan NetInfo
+    const updateConnectionState = (state: NetInfoState) => {
+      const offline = state.isConnected === false || state.isInternetReachable === false;
       setIsAppOffline(offline);
     };
 
-    NetInfo.fetch().then(updateConnectionState);
+    NetInfo.fetch().then(updateConnectionState).catch(() => {});
     const unsubscribe = NetInfo.addEventListener(updateConnectionState);
-
-    // Event listener native browser (khusus platform web)
-    let handleWebOnline: (() => void) | null = null;
-    let handleWebOffline: (() => void) | null = null;
-
-    if (Platform.OS === 'web' && typeof window !== 'undefined') {
-      handleWebOnline = () => {
-        setIsAppOffline(false);
-      };
-      handleWebOffline = () => {
-        setIsAppOffline(true);
-      };
-      window.addEventListener('online', handleWebOnline);
-      window.addEventListener('offline', handleWebOffline);
-    }
 
     return () => {
       unsubscribe();
-      if (Platform.OS === 'web' && typeof window !== 'undefined') {
-        if (handleWebOnline) window.removeEventListener('online', handleWebOnline);
-        if (handleWebOffline) window.removeEventListener('offline', handleWebOffline);
-      }
     };
   }, []);
 
@@ -192,6 +199,7 @@ export default function RootLayout() {
           <Stack screenOptions={{ headerShown: false }}>
             <Stack.Screen name="index" options={{ headerShown: false }} />
             <Stack.Screen name="login" options={{ headerShown: false }} />
+            <Stack.Screen name="admin" options={{ headerShown: false }} />
             <Stack.Screen name="dashboard" options={{ headerShown: false }} />
             <Stack.Screen name="lokasi" options={{ headerShown: false }} />
             <Stack.Screen name="unggah" options={{ headerShown: false }} />

@@ -34,7 +34,7 @@
 import NetInfo, { NetInfoState } from '@react-native-community/netinfo';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Image as ExpoImage } from 'expo-image';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -65,7 +65,21 @@ import CourseDetailModal from '../components/CourseDetailModal';
 import DownloadHistoryModal from '../components/DownloadHistoryModal';
 import InAppPdfReaderModal from '../components/InAppPdfReaderModal';
 import NoteDetailModal from '../components/NoteDetailModal';
+import NotificationsModal from '../components/NotificationsModal';
+import PaymentQrisModal from '../components/PaymentQrisModal';
 import UnggahScreen from '../components/UnggahScreen';
+import {
+  AppNotificationItem,
+  loadPersistedDashboardData,
+  loadUserDownloadedNotes,
+  loadUserPurchasedNoteIds,
+  savePersistedCourses,
+  savePersistedNotes,
+  savePersistedNotifications,
+  savePersistedUpvotedNoteIds,
+  saveUserDownloadedNotes,
+  saveUserPurchasedNoteIds,
+} from '../utils/appDataPersistence';
 import {
   CourseExperience,
   CourseInfo,
@@ -121,6 +135,9 @@ export interface NoteItem {
   author: string;
   authorNim?: string;
   verified: boolean;
+  approvalStatus?: 'approved' | 'pending' | 'rejected';
+  isUserUploaded?: boolean;
+  createdAt?: number;
   timeAgo: string;
   difficulty: DifficultyLevel;
   difficultyLabel: string;
@@ -1347,13 +1364,18 @@ export default function DashboardScreen() {
   const [upvotedNoteIds, setUpvotedNoteIds] = useState<string[]>([]);
   const [isDownloadHistoryVisible, setIsDownloadHistoryVisible] = useState<boolean>(false);
 
-  // State Saldo Mahasiswa SIMAK Pay (bisa dipakai untuk beli unduhan materi)
-  const [userBalance, setUserBalance] = useState<number>(65000);
+  // State Pusat Notifikasi Dinamis (Header Bell)
+  const [notifications, setNotifications] = useState<AppNotificationItem[]>([]);
+  const [isNotificationsVisible, setIsNotificationsVisible] = useState<boolean>(false);
+  const [geofenceBanner, setGeofenceBanner] = useState<{
+    title: string;
+    message: string;
+    timestamp: string;
+  } | null>(null);
+  const hasHydratedDashboardDataRef = useRef<boolean>(false);
 
-  // State Modal Pembayaran Unduh Materi Berbayar
+  // State Modal Pembayaran QRIS Materi Berbayar
   const [selectedNoteForPurchase, setSelectedNoteForPurchase] = useState<NoteItem | null>(null);
-  const [paymentMethod, setPaymentMethod] = useState<'saldo' | 'qris' | 'va'>('saldo');
-  const [isProcessingPayment, setIsProcessingPayment] = useState<boolean>(false);
 
   // State Modal Unggah Materi Baru (Tombol Tengah Navigasi)
   const [isUploadModalVisible, setIsUploadModalVisible] = useState<boolean>(false);
@@ -1363,10 +1385,118 @@ export default function DashboardScreen() {
 
 
   // =========================================================================
-  // STATE DINAMIS: RIWAYAT UNDUHAN (Download Counter)
-  // Nilai awal 0 File — bertambah setiap kali pengguna membeli & mengunduh materi
+  // STATE DINAMIS: RIWAYAT UNDUHAN & PEMBELIAN PER AKUN (NIM)
+  // Nilai awal 0 File — bertambah setiap kali akun aktif membeli via QRIS
   // =========================================================================
   const [downloadedNotes, setDownloadedNotes] = useState<NoteItem[]>([]);
+  const [userPurchasedNoteIds, setUserPurchasedNoteIds] = useState<string[]>([]);
+  const loadedUserNimRef = useRef<string>('');
+
+  // Muat ulang data bersama (notes, courses, notifications) & data per akun (NIM)
+  // setiap kali Dashboard dibuka / kembali fokus / berganti akun
+  const syncDashboardFromStorage = useCallback(async () => {
+    const activeNim = globalDisplayNim;
+    try {
+      const [persisted, purchasedIds, userDownloads] = await Promise.all([
+        loadPersistedDashboardData<NoteItem>(),
+        loadUserPurchasedNoteIds(activeNim),
+        loadUserDownloadedNotes<NoteItem>(activeNim),
+      ]);
+
+      if (!isMountedRef.current) return;
+
+      if (persisted.notes && persisted.notes.length > 0) {
+        setNotes(persisted.notes);
+      } else {
+        void savePersistedNotes(INITIAL_NOTES_WITH_LECTURER);
+      }
+      if (persisted.upvotedNoteIds) {
+        setUpvotedNoteIds(persisted.upvotedNoteIds);
+      }
+      if (persisted.courses) {
+        setCourses(persisted.courses);
+      }
+      if (persisted.notifications) {
+        setNotifications(persisted.notifications);
+      }
+
+      setUserPurchasedNoteIds(purchasedIds);
+      setDownloadedNotes(userDownloads);
+      loadedUserNimRef.current = activeNim;
+      hasHydratedDashboardDataRef.current = true;
+    } catch {
+      loadedUserNimRef.current = activeNim;
+      hasHydratedDashboardDataRef.current = true;
+    }
+  }, [globalDisplayNim]);
+
+  useFocusEffect(
+    useCallback(() => {
+      void syncDashboardFromStorage();
+    }, [syncDashboardFromStorage])
+  );
+
+  // Simpan otomatis perubahan data bersama ke AsyncStorage setelah hydration selesai
+  useEffect(() => {
+    if (!hasHydratedDashboardDataRef.current) return;
+    void savePersistedNotes(notes);
+  }, [notes]);
+
+  useEffect(() => {
+    if (!hasHydratedDashboardDataRef.current || loadedUserNimRef.current !== globalDisplayNim) return;
+    void saveUserDownloadedNotes(globalDisplayNim, downloadedNotes);
+  }, [downloadedNotes, globalDisplayNim]);
+
+  useEffect(() => {
+    if (!hasHydratedDashboardDataRef.current || loadedUserNimRef.current !== globalDisplayNim) return;
+    void saveUserPurchasedNoteIds(globalDisplayNim, userPurchasedNoteIds);
+  }, [userPurchasedNoteIds, globalDisplayNim]);
+
+  useEffect(() => {
+    if (!hasHydratedDashboardDataRef.current) return;
+    void savePersistedUpvotedNoteIds(upvotedNoteIds);
+  }, [upvotedNoteIds]);
+
+  useEffect(() => {
+    if (!hasHydratedDashboardDataRef.current) return;
+    void savePersistedCourses(courses);
+  }, [courses]);
+
+  useEffect(() => {
+    if (!hasHydratedDashboardDataRef.current) return;
+    void savePersistedNotifications(notifications);
+  }, [notifications]);
+
+  // Helper: cek apakah catatan merupakan milik pengguna aktif saat ini
+  const isOwnNote = useCallback(
+    (note: Pick<NoteItem, 'authorNim' | 'author'>): boolean =>
+      (Boolean(note.authorNim) && note.authorNim === globalDisplayNim) ||
+      note.author.trim().toLowerCase() === globalDisplayName.trim().toLowerCase(),
+    [globalDisplayNim, globalDisplayName]
+  );
+
+  // Helper: cek apakah akun aktif saat ini sudah membeli catatan via QRIS
+  const isNotePurchasedByCurrentUser = useCallback(
+    (note: Pick<NoteItem, 'id' | 'purchased' | 'isUserUploaded'>): boolean =>
+      userPurchasedNoteIds.includes(note.id) ||
+      Boolean(note.purchased && !note.isUserUploaded),
+    [userPurchasedNoteIds]
+  );
+
+  // Proyeksi notes dengan status purchased sesuai akun yang sedang login
+  const notesForCurrentUser = useMemo(
+    () =>
+      notes.map((n) => ({
+        ...n,
+        purchased: isNotePurchasedByCurrentUser(n),
+      })),
+    [notes, isNotePurchasedByCurrentUser]
+  );
+
+  const unreadNotificationsCount = useMemo(
+    () => notifications.filter((item) => !item.read).length,
+    [notifications]
+  );
 
   // =========================================================================
   // STATE DINAMIS: DATA BERANDA/EXPLORE (GET API + Loading & Error State)
@@ -1396,11 +1526,15 @@ export default function DashboardScreen() {
     [updatePreferences]
   );
 
-  // [WEEK 13 - TASK 02] Memoize penyaringan, pengurutan Upvote tertinggi, dan pagination
+  // [WEEK 13 - TASK 02] Memoize penyaringan (hanya catatan yang disetujui Admin),
+  // tampilkan unggahan baru mahasiswa yang sudah disetujui di paling atas, lalu urut Upvote tertinggi
   const filteredNotes = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
-    return notes
+    return notesForCurrentUser
       .filter((item) => {
+        const isApproved =
+          item.approvalStatus !== 'pending' && item.approvalStatus !== 'rejected';
+        if (!isApproved) return false;
         const matchQuery =
           !query ||
           item.title.toLowerCase().includes(query) ||
@@ -1411,8 +1545,16 @@ export default function DashboardScreen() {
         const matchDiff = difficultyFilter === 'semua' || item.difficulty === difficultyFilter;
         return matchQuery && matchDiff;
       })
-      .sort((a, b) => b.upvotes - a.upvotes);
-  }, [notes, searchQuery, difficultyFilter]);
+      .sort((a, b) => {
+        if (Boolean(a.isUserUploaded) !== Boolean(b.isUserUploaded)) {
+          return a.isUserUploaded ? -1 : 1;
+        }
+        if (a.isUserUploaded && b.isUserUploaded) {
+          return (b.createdAt ?? 0) - (a.createdAt ?? 0);
+        }
+        return b.upvotes - a.upvotes;
+      });
+  }, [notesForCurrentUser, searchQuery, difficultyFilter]);
 
   const paginatedNotes = useMemo(
     () => filteredNotes.slice(0, visibleNotesCount),
@@ -1451,8 +1593,14 @@ export default function DashboardScreen() {
     });
   }, [courses, courseSearchQuery, selectedSemesterFilter]);
 
-  const bookmarkedNotes = useMemo(() => notes.filter((n) => n.bookmarked), [notes]);
-  const purchasedNotes = useMemo(() => notes.filter((n) => n.purchased), [notes]);
+  const bookmarkedNotes = useMemo(
+    () => notesForCurrentUser.filter((n) => n.bookmarked),
+    [notesForCurrentUser]
+  );
+  const purchasedNotes = useMemo(
+    () => notesForCurrentUser.filter((n) => n.purchased),
+    [notesForCurrentUser]
+  );
 
   const selectedCourse = useMemo(
     () => courses.find((c) => c.code === selectedCourseCode) ?? null,
@@ -1461,18 +1609,20 @@ export default function DashboardScreen() {
 
   const relatedNotesForSelectedCourse = useMemo(() => {
     if (!selectedCourse) return [];
-    return notes
+    return notesForCurrentUser
       .filter(
         (n) =>
-          n.courseCode === selectedCourse.code ||
-          n.course.toLowerCase() === selectedCourse.name.toLowerCase()
+          n.approvalStatus !== 'pending' &&
+          n.approvalStatus !== 'rejected' &&
+          (n.courseCode === selectedCourse.code ||
+            n.course.toLowerCase() === selectedCourse.name.toLowerCase())
       )
       .sort((a, b) => b.upvotes - a.upvotes);
-  }, [notes, selectedCourse]);
+  }, [notesForCurrentUser, selectedCourse]);
 
   const selectedNoteForDetail = useMemo(
-    () => notes.find((n) => n.id === selectedNoteIdForDetail) ?? null,
-    [notes, selectedNoteIdForDetail]
+    () => notesForCurrentUser.find((n) => n.id === selectedNoteIdForDetail) ?? null,
+    [notesForCurrentUser, selectedNoteIdForDetail]
   );
 
   const handleToggleUpvote = useCallback((noteId: string) => {
@@ -1512,24 +1662,52 @@ export default function DashboardScreen() {
     []
   );
 
-  const handleTopUpBalance = useCallback(() => {
-    Alert.alert('Top Up SIMAK Pay', 'Pilih nominal top up saldo:', [
-      {
-        text: '+ Rp25.000',
-        onPress: () => {
-          setUserBalance((b) => b + 25000);
-          Alert.alert('Top Up Berhasil', 'Saldo bertambah Rp25.000');
-        },
-      },
-      {
-        text: '+ Rp50.000',
-        onPress: () => {
-          setUserBalance((b) => b + 50000);
-          Alert.alert('Top Up Berhasil', 'Saldo bertambah Rp50.000');
-        },
-      },
-      { text: 'Batal', style: 'cancel' },
-    ]);
+  const handleDeleteOwnNote = useCallback((note: NoteItem) => {
+    const performDelete = () => {
+      setNotes((prev) => prev.filter((item) => item.id !== note.id));
+      setDownloadedNotes((prev) => prev.filter((item) => item.id !== note.id));
+      setUpvotedNoteIds((prev) => prev.filter((id) => id !== note.id));
+    };
+
+    if (Platform.OS === 'web' && typeof window !== 'undefined' && typeof window.confirm === 'function') {
+      if (window.confirm(`Hapus catatan "${note.title}"?`)) {
+        performDelete();
+      }
+      return;
+    }
+
+    Alert.alert(
+      'Hapus Catatan',
+      `Yakin ingin menghapus catatan "${note.title}"?`,
+      [
+        { text: 'Batal', style: 'cancel' },
+        { text: 'Hapus', style: 'destructive', onPress: performDelete },
+      ]
+    );
+  }, []);
+
+  const handleOpenNotifications = useCallback(async () => {
+    try {
+      const [persisted, geofenceNotif] = await Promise.all([
+        loadPersistedDashboardData<NoteItem>(),
+        getGeofenceNotification(),
+      ]);
+      if (persisted.notifications) {
+        setNotifications(persisted.notifications);
+      }
+      setGeofenceBanner(geofenceNotif);
+    } catch {
+      // Tetap buka modal dengan state yang ada
+    }
+    setIsNotificationsVisible(true);
+  }, []);
+
+  const handleMarkAllNotificationsRead = useCallback(() => {
+    setNotifications((prev) => prev.map((item) => ({ ...item, read: true })));
+  }, []);
+
+  const handleClearAllNotifications = useCallback(() => {
+    setNotifications([]);
   }, []);
 
   const keyExtractorNote = useCallback((item: NoteItem) => item.id, []);
@@ -1623,22 +1801,23 @@ export default function DashboardScreen() {
   }, [fetchBerandaNotes]);
 
   // ==========================================
-  // LOGIKA PEMBAYARAN & UNDUH MATERI BERBAYAR
-  // (Harus Berbayar Berdasarkan Tingkat Kesulitan, Paling Murah Rp10.000,00)
+  // LOGIKA PEMBAYARAN QRIS & UNDUH MATERI
+  // Catatan milik sendiri & yang sudah dibayar langsung terbuka tanpa bayar ulang
   // ==========================================
-  const handleInitiateDownload = useCallback((note: NoteItem) => {
-    if (note.purchased) {
-      // Picu notifikasi push & langsung buka Baca PDF di aplikasi
-      sendDownloadSuccessNotification(note.title, { id: note.id }).catch(() => {});
-      setSelectedNoteIdForDetail(null);
-      setViewingDocumentNote(note);
-      return;
-    }
+  const handleInitiateDownload = useCallback(
+    (note: NoteItem) => {
+      if (note.purchased || isOwnNote(note)) {
+        setSelectedNoteIdForDetail(null);
+        setViewingDocumentNote(note);
+        return;
+      }
 
-    // Tampilkan Modal Pembayaran SIMAK Pay Berbayar
-    setSelectedNoteIdForDetail(null);
-    setSelectedNoteForPurchase(note);
-  }, []);
+      // Tampilkan Modal Pembayaran QRIS
+      setSelectedNoteIdForDetail(null);
+      setSelectedNoteForPurchase(note);
+    },
+    [isOwnNote]
+  );
 
   // [WEEK 13 - TASK 02] Callback stabil untuk renderItem FlatList Beranda (dengan BerandaNoteCard memo)
   const renderBerandaNoteItem = useCallback(
@@ -1647,6 +1826,7 @@ export default function DashboardScreen() {
         note={item}
         diffConfig={DIFFICULTY_CONFIG[item.difficulty]}
         isUpvoted={upvotedNoteIds.includes(item.id)}
+        isOwnNote={isOwnNote(item)}
         onOpenDetail={handleOpenNoteDetail}
         onToggleUpvote={handleToggleUpvote}
         onToggleBookmark={handleToggleBookmark}
@@ -1655,6 +1835,7 @@ export default function DashboardScreen() {
     ),
     [
       upvotedNoteIds,
+      isOwnNote,
       handleOpenNoteDetail,
       handleToggleUpvote,
       handleToggleBookmark,
@@ -1662,74 +1843,65 @@ export default function DashboardScreen() {
     ]
   );
 
-  const handleConfirmPurchase = () => {
-    if (!selectedNoteForPurchase) return;
-
-    const price = selectedNoteForPurchase.price;
-
-    if (paymentMethod === 'saldo' && userBalance < price) {
-      Alert.alert(
-        'Saldo Tidak Mencukupi',
-        `Saldo SIMAK Pay Anda (${formatRupiah(userBalance)}) tidak cukup untuk membayar materi ${formatRupiah(price)}. Silakan pilih metode QRIS atau Top Up Saldo.`,
-        [
-          { text: 'Gunakan QRIS', onPress: () => setPaymentMethod('qris') },
-          { text: 'Tutup', style: 'cancel' },
-        ]
-      );
-      return;
-    }
-
-    setIsProcessingPayment(true);
-    if (purchaseTimerRef.current) {
-      clearTimeout(purchaseTimerRef.current);
-    }
-
-    const purchasedNote = selectedNoteForPurchase;
-    purchaseTimerRef.current = setTimeout(() => {
-      purchaseTimerRef.current = null;
-      if (!isMountedRef.current) return;
-
-      setIsProcessingPayment(false);
-
-      if (paymentMethod === 'saldo') {
-        setUserBalance((prev) => prev - price);
+  const handleQrisPaymentSuccess = useCallback(
+    (purchasedNote: { id: string; title: string; price: number }, invoiceId: string) => {
+      const fullNote =
+        notes.find((n) => n.id === purchasedNote.id) ?? selectedNoteForPurchase;
+      if (!fullNote) {
+        setSelectedNoteForPurchase(null);
+        return;
       }
 
-      // Tandai catatan sebagai telah dibeli & tambah unduhan
+      const nextDownloads =
+        (typeof fullNote.downloads === 'number'
+          ? fullNote.downloads
+          : parseInt(String(fullNote.downloads), 10) || 0) + 1;
+
+      const updatedSharedNote: NoteItem = {
+        ...fullNote,
+        downloads: nextDownloads,
+      };
+      const unlockedNote: NoteItem = {
+        ...updatedSharedNote,
+        purchased: true,
+      };
+
       setNotes((prevNotes) =>
-        prevNotes.map((n) => {
-          if (n.id === purchasedNote.id) {
-            const currentDl = typeof n.downloads === 'number' ? n.downloads : parseInt(String(n.downloads)) || 0;
-            return {
-              ...n,
-              purchased: true,
-              downloads: currentDl + 1,
-            };
-          }
-          return n;
-        })
+        prevNotes.map((n) => (n.id === updatedSharedNote.id ? updatedSharedNote : n))
       );
-      // Tambahkan ke Riwayat Unduhan (downloadedNotes) — counter bertambah otomatis
+
+      setUserPurchasedNoteIds((prevIds) =>
+        prevIds.includes(unlockedNote.id) ? prevIds : [unlockedNote.id, ...prevIds]
+      );
+
       setDownloadedNotes((prev) => {
-        const alreadyExists = prev.some((n) => n.id === purchasedNote.id);
+        const alreadyExists = prev.some((n) => n.id === unlockedNote.id);
         if (alreadyExists) return prev;
-        return [...prev, { ...purchasedNote, purchased: true }];
+        return [unlockedNote, ...prev];
       });
 
-      const boughtTitle = purchasedNote.title;
-      const boughtId = purchasedNote.id;
       setSelectedNoteForPurchase(null);
 
-      // Picu notifikasi push saat unduhan dokumen baru selesai (Week 10)
-      sendDownloadSuccessNotification(boughtTitle, { id: boughtId }).catch(() => {});
+      // Picu notifikasi push & sinkronkan riwayat notifikasi (mematuhi switch Pengaturan)
+      sendDownloadSuccessNotification(unlockedNote.title, {
+        id: unlockedNote.id,
+        invoiceId,
+      })
+        .then(() => loadPersistedDashboardData<NoteItem>())
+        .then((persisted) => {
+          if (persisted.notifications && isMountedRef.current) {
+            setNotifications(persisted.notifications);
+          }
+        })
+        .catch(() => {});
 
       Alert.alert(
-        'Pembayaran & Unduhan Berhasil! 🎉',
-        `Anda berhasil membeli dan mengunduh "${boughtTitle}" seharga ${formatRupiah(price)}.\n\nNotifikasi unduhan selesai telah dikirimkan ke status bar perangkat Anda.`,
+        'Pembayaran QRIS Berhasil! 🎉',
+        `Pembayaran QRIS (${invoiceId}) sebesar ${formatRupiah(unlockedNote.price)} untuk "${unlockedNote.title}" berhasil diverifikasi.`,
         [
           {
             text: 'Baca PDF Sekarang',
-            onPress: () => setViewingDocumentNote({ ...purchasedNote, purchased: true }),
+            onPress: () => setViewingDocumentNote(unlockedNote),
           },
           {
             text: 'Riwayat Unduhan',
@@ -1738,8 +1910,9 @@ export default function DashboardScreen() {
           { text: 'Oke' },
         ]
       );
-    }, 1200);
-  };
+    },
+    [notes, selectedNoteForPurchase]
+  );
 
 
 
@@ -1935,12 +2108,43 @@ export default function DashboardScreen() {
                   <View style={styles.codeBadge}>
                     <Text style={styles.codeBadgeText}>{note.courseCode} • {note.semester.replace('Semester', 'Sem')}</Text>
                   </View>
-                  <View style={styles.verifiedBadge}>
-                    <Text style={styles.verifiedBadgeText}>Terbit</Text>
+                  <View
+                    style={[
+                      styles.verifiedBadge,
+                      note.approvalStatus === 'pending' && styles.pendingNoteBadge,
+                      note.approvalStatus === 'rejected' && styles.rejectedNoteBadge,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.verifiedBadgeText,
+                        note.approvalStatus === 'pending' && styles.pendingNoteBadgeText,
+                        note.approvalStatus === 'rejected' && styles.rejectedNoteBadgeText,
+                      ]}
+                    >
+                      {note.approvalStatus === 'pending'
+                        ? 'Menunggu Admin'
+                        : note.approvalStatus === 'rejected'
+                          ? 'Ditolak Admin'
+                          : 'Terbit'}
+                    </Text>
                   </View>
                 </View>
-                <View style={styles.clickToViewBadge}>
-                  <Text style={styles.clickToViewBadgeText}>👁️ Lihat Berkas ↗</Text>
+                <View style={styles.ownNoteActionsRow}>
+                  <View style={styles.clickToViewBadge}>
+                    <Text style={styles.clickToViewBadgeText}>👁️ Baca ↗</Text>
+                  </View>
+                  <Pressable
+                    style={styles.deleteOwnNoteBtn}
+                    onPress={(e) => {
+                      e.stopPropagation?.();
+                      handleDeleteOwnNote(note);
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Hapus catatan ${note.title}`}
+                  >
+                    <Text style={styles.deleteOwnNoteBtnText}>Hapus</Text>
+                  </Pressable>
                 </View>
               </View>
               <Text style={styles.noteItemTitle}>{note.title}</Text>
@@ -2075,11 +2279,9 @@ export default function DashboardScreen() {
         renderItem={renderBerandaNoteItem}
         ListHeaderComponent={
           <BerandaListHeader
-            userBalance={userBalance}
             searchQuery={searchQuery}
             difficultyFilter={difficultyFilter}
             isDarkTheme={isDarkTheme}
-            onTopUpPress={handleTopUpBalance}
             onSearchChange={handleSearchChange}
             onSelectDifficulty={handleSelectDifficultyFilter}
           />
@@ -2278,16 +2480,20 @@ export default function DashboardScreen() {
                 <Pressable
                   style={[
                     styles.paidDownloadBtn,
-                    note.purchased ? styles.paidDownloadBtnPurchased : styles.paidDownloadBtnActive,
+                    note.purchased || isOwnNote(note)
+                      ? styles.paidDownloadBtnPurchased
+                      : styles.paidDownloadBtnActive,
                   ]}
                   onPress={() => handleOpenNoteDetail(note)}
                 >
                   <Text
                     style={
-                      note.purchased ? styles.paidDownloadPurchasedText : styles.paidDownloadText
+                      note.purchased || isOwnNote(note)
+                        ? styles.paidDownloadPurchasedText
+                        : styles.paidDownloadText
                     }
                   >
-                    {note.purchased ? 'Baca PDF' : 'Lihat Detail'}
+                    {note.purchased || isOwnNote(note) ? 'Baca PDF' : 'Lihat Detail'}
                   </Text>
                 </Pressable>
               </View>
@@ -2373,20 +2579,14 @@ export default function DashboardScreen() {
             <View style={styles.headerRightRow}>
               <Pressable
                 style={styles.bellBtn}
-                onPress={async () => {
-                  const geofenceNotif = await getGeofenceNotification();
-                  const geofenceMsg = geofenceNotif
-                    ? `\n\n📍 ${geofenceNotif.title} (${geofenceNotif.timestamp}):\n"${geofenceNotif.message}"`
-                    : '\n\n📍 Gedung Informatika:\nBuka menu Peta Kampus untuk mendeteksi spot materi terdekat.';
-
-                  Alert.alert(
-                    'Notifikasi SIMAK',
-                    `• Catatan CS-201 Anda telah diunduh oleh 1.2k mahasiswa.\n• Royalti SIMAK Pay bertambah Rp35.000.\n• Anda meraih lencana Top Kontributor Gold!${geofenceMsg}`
-                  );
-                }}
+                onPress={handleOpenNotifications}
+                accessibilityRole="button"
+                accessibilityLabel="Buka Pusat Notifikasi"
               >
                 <BellIcon size={22} color={isDarkTheme ? '#F8FAFC' : '#0F2850'} />
-                {preferences.notificationsEnabled && <View style={styles.bellOrangeDot} />}
+                {preferences.notificationsEnabled && unreadNotificationsCount > 0 && (
+                  <View style={styles.bellOrangeDot} />
+                )}
               </Pressable>
 
               <Pressable onPress={() => setActiveTab('profil')}>
@@ -2419,6 +2619,13 @@ export default function DashboardScreen() {
                         return [createdNote, ...prev];
                       });
                     }
+                    loadPersistedDashboardData<NoteItem>()
+                      .then((persisted) => {
+                        if (persisted.notifications && isMountedRef.current) {
+                          setNotifications(persisted.notifications);
+                        }
+                      })
+                      .catch(() => {});
                     setActiveTab('profil');
                   }}
                 />
@@ -2596,158 +2803,29 @@ export default function DashboardScreen() {
         </SafeAreaView>
 
         {/* ========================================================================= */}
-        {/* MODAL PEMBAYARAN MATERI BERBAYAR (Harus Berbayar Sesuai Tingkat Kesulitan) */}
+        {/* MODAL PEMBAYARAN QRIS (STANDAR QRIS KAMPUS UMM)                           */}
         {/* ========================================================================= */}
-        {selectedNoteForPurchase && (
-          <Modal
-            transparent
-            animationType="fade"
-            visible={!!selectedNoteForPurchase}
-            onRequestClose={() => setSelectedNoteForPurchase(null)}
-          >
-            <View style={styles.modalOverlay}>
-              <View style={styles.paymentModalCard}>
-                <View style={styles.paymentModalHeader}>
-                  <View style={styles.paymentModalIconBadge}>
-                    <LockIcon size={20} color="#0F2850" />
-                  </View>
-                  <Text style={styles.paymentModalTitle}>Unduh Materi Berbayar</Text>
-                  <Text style={styles.paymentModalSubtitle}>
-                    Materi ini berbayar sesuai ketentuan tingkat kesulitan dokumen akademik SIMAK.
-                  </Text>
-                </View>
+        <PaymentQrisModal
+          note={selectedNoteForPurchase}
+          diffConfig={
+            selectedNoteForPurchase
+              ? DIFFICULTY_CONFIG[selectedNoteForPurchase.difficulty]
+              : undefined
+          }
+          onClose={() => setSelectedNoteForPurchase(null)}
+          onPaymentSuccess={handleQrisPaymentSuccess}
+        />
 
-                {/* Detail Dokumen yang Ingin Diunduh */}
-                <View style={styles.paymentDetailBox}>
-                  <Text style={styles.paymentDetailTitle}>{selectedNoteForPurchase.title}</Text>
-                  <Text style={styles.paymentDetailMeta}>
-                    {selectedNoteForPurchase.course} ({selectedNoteForPurchase.courseCode}) • {selectedNoteForPurchase.pages} Halaman
-                  </Text>
-
-                  <View style={styles.paymentDifficultyPillRow}>
-                    <View
-                      style={[
-                        styles.difficultyBadge,
-                        {
-                          backgroundColor:
-                            DIFFICULTY_CONFIG[selectedNoteForPurchase.difficulty].badgeBg,
-                        },
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          styles.difficultyBadgeText,
-                          {
-                            color:
-                              DIFFICULTY_CONFIG[selectedNoteForPurchase.difficulty].color,
-                          },
-                        ]}
-                      >
-                        {DIFFICULTY_CONFIG[selectedNoteForPurchase.difficulty].label}
-                      </Text>
-                    </View>
-
-                    <Text style={styles.paymentRateDesc}>
-                      {DIFFICULTY_CONFIG[selectedNoteForPurchase.difficulty].description}
-                    </Text>
-                  </View>
-                </View>
-
-                {/* Rincian Tarif & Ketentuan Harga (Paling Murah Rp10.000) */}
-                <View style={styles.priceBreakdownContainer}>
-                  <View style={styles.priceRow}>
-                    <Text style={styles.priceRowLabel}>Biaya Unduh Materi</Text>
-                    <Text style={styles.priceRowValue}>
-                      {formatRupiah(selectedNoteForPurchase.price)}
-                    </Text>
-                  </View>
-
-                  <View style={styles.priceRow}>
-                    <Text style={styles.priceRowLabel}>Biaya Layanan Kampus UMM</Text>
-                    <Text style={[styles.priceRowValue, { color: '#059669' }]}>Rp0 (Disubsidi)</Text>
-                  </View>
-
-                  <View style={styles.priceDivider} />
-
-                  <View style={styles.priceRow}>
-                    <Text style={styles.priceTotalLabel}>Total Pembayaran</Text>
-                    <Text style={styles.priceTotalValue}>
-                      {formatRupiah(selectedNoteForPurchase.price)}
-                    </Text>
-                  </View>
-                  <Text style={styles.minPriceNotice}>
-                    *Ketentuan SIMAK: Biaya disesuaikan dengan tingkat kesulitan materi (Paling murah: Rp10.000,00).
-                  </Text>
-                </View>
-
-                {/* Pilihan Metode Pembayaran */}
-                <Text style={styles.selectPaymentTitle}>Pilih Metode Pembayaran:</Text>
-                <View style={styles.paymentMethodsCol}>
-                  <Pressable
-                    style={[
-                      styles.methodOption,
-                      paymentMethod === 'saldo' && styles.methodOptionSelected,
-                    ]}
-                    onPress={() => setPaymentMethod('saldo')}
-                  >
-                    <View style={styles.methodRadioCircle}>
-                      {paymentMethod === 'saldo' && <View style={styles.methodRadioDot} />}
-                    </View>
-                    <View style={styles.methodTextCol}>
-                      <Text style={styles.methodName}>Saldo SIMAK Pay</Text>
-                      <Text style={styles.methodSub}>
-                        Saldo Anda: {formatRupiah(userBalance)}{' '}
-                        {userBalance < selectedNoteForPurchase.price ? '(Kurang)' : '(Cukup)'}
-                      </Text>
-                    </View>
-                  </Pressable>
-
-                  <Pressable
-                    style={[
-                      styles.methodOption,
-                      paymentMethod === 'qris' && styles.methodOptionSelected,
-                    ]}
-                    onPress={() => setPaymentMethod('qris')}
-                  >
-                    <View style={styles.methodRadioCircle}>
-                      {paymentMethod === 'qris' && <View style={styles.methodRadioDot} />}
-                    </View>
-                    <View style={styles.methodTextCol}>
-                      <Text style={styles.methodName}>QRIS Kampus UMM</Text>
-                      <Text style={styles.methodSub}>BCA, Mandiri, BRI, BNI, Dana, GoPay, ShopeePay</Text>
-                    </View>
-                  </Pressable>
-                </View>
-
-                {/* Tombol Aksi Konfirmasi & Batal */}
-                <View style={styles.modalActionsRow}>
-                  <Pressable
-                    style={styles.cancelBtn}
-                    onPress={() => setSelectedNoteForPurchase(null)}
-                    disabled={isProcessingPayment}
-                  >
-                    <Text style={styles.cancelBtnText}>Batal</Text>
-                  </Pressable>
-
-                  <Pressable
-                    style={[
-                      styles.confirmPayBtn,
-                      isProcessingPayment && styles.confirmPayBtnDisabled,
-                    ]}
-                    onPress={handleConfirmPurchase}
-                    disabled={isProcessingPayment}
-                  >
-                    <Text style={styles.confirmPayBtnText}>
-                      {isProcessingPayment
-                        ? 'Memproses...'
-                        : `Bayar & Unduh (${formatRupiah(selectedNoteForPurchase.price)})`}
-                    </Text>
-                  </Pressable>
-                </View>
-              </View>
-            </View>
-          </Modal>
-        )}
+        {/* MODAL PUSAT NOTIFIKASI DINAMIS (HEADER BELL) */}
+        <NotificationsModal
+          visible={isNotificationsVisible}
+          notifications={notifications}
+          notificationsEnabled={preferences.notificationsEnabled}
+          geofenceBanner={geofenceBanner}
+          onClose={() => setIsNotificationsVisible(false)}
+          onMarkAllRead={handleMarkAllNotificationsRead}
+          onClearAll={handleClearAllNotifications}
+        />
 
         {/* ========================================================================= */}
         {/* MODAL PERNYATAAN IZIN AKSES LOKASI (SESUAI GAMBAR myBCA STYLE)            */}
@@ -2851,6 +2929,13 @@ export default function DashboardScreen() {
                     return [createdNote, ...prev];
                   });
                 }
+                loadPersistedDashboardData<NoteItem>()
+                  .then((persisted) => {
+                    if (persisted.notifications && isMountedRef.current) {
+                      setNotifications(persisted.notifications);
+                    }
+                  })
+                  .catch(() => {});
                 setIsUploadModalVisible(false);
                 setActiveTab('profil');
               }}
@@ -2871,7 +2956,7 @@ export default function DashboardScreen() {
           onAddExperience={handleAddCourseExperience}
         />
 
-        {/* MODAL DETAIL CATATAN (UPVOTE + BOOKMARK + BELI / BACA PDF) */}
+        {/* MODAL DETAIL CATATAN (UPVOTE + BOOKMARK + BAYAR QRIS / BACA PDF) */}
         <NoteDetailModal
           note={selectedNoteForDetail}
           diffConfig={
@@ -2880,6 +2965,7 @@ export default function DashboardScreen() {
           isUpvoted={
             selectedNoteForDetail ? upvotedNoteIds.includes(selectedNoteForDetail.id) : false
           }
+          isOwnNote={selectedNoteForDetail ? isOwnNote(selectedNoteForDetail) : false}
           onClose={() => setSelectedNoteIdForDetail(null)}
           onToggleUpvote={handleToggleUpvote}
           onToggleBookmark={handleToggleBookmark}
@@ -5153,5 +5239,35 @@ const styles = StyleSheet.create({
     fontSize: 11.5,
     fontWeight: '600',
     color: '#64748B',
+  },
+  ownNoteActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  deleteOwnNoteBtn: {
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
+  },
+  deleteOwnNoteBtnText: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    color: '#DC2626',
+  },
+  pendingNoteBadge: {
+    backgroundColor: '#FEF3C7',
+  },
+  pendingNoteBadgeText: {
+    color: '#B45309',
+  },
+  rejectedNoteBadge: {
+    backgroundColor: '#FEE2E2',
+  },
+  rejectedNoteBadgeText: {
+    color: '#DC2626',
   },
 });

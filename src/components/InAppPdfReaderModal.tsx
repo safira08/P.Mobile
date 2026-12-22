@@ -17,6 +17,7 @@ import { BerandaNoteData } from './BerandaNoteCard';
 
 interface InAppPdfReaderModalProps {
   note: BerandaNoteData | null;
+  allowFullAccess?: boolean;
   onClose: () => void;
 }
 
@@ -27,8 +28,8 @@ interface PdfPageContent {
   keyPoints: string[];
 }
 
-function buildDocumentPages(note: BerandaNoteData): PdfPageContent[] {
-  const isLockedPreview = !note.purchased;
+function buildDocumentPages(note: BerandaNoteData, allowFullAccess = false): PdfPageContent[] {
+  const isLockedPreview = !note.purchased && !allowFullAccess;
   const pages: PdfPageContent[] = [
     {
       pageNumber: 1,
@@ -65,11 +66,18 @@ function buildDocumentPages(note: BerandaNoteData): PdfPageContent[] {
   return isLockedPreview ? pages.slice(0, 1) : pages;
 }
 
-function InAppPdfReaderModalComponent({ note, onClose }: InAppPdfReaderModalProps) {
+function InAppPdfReaderModalComponent({
+  note,
+  allowFullAccess = false,
+  onClose,
+}: InAppPdfReaderModalProps) {
   const [pageIndex, setPageIndex] = useState(0);
   const [fontScale, setFontScale] = useState(1);
 
-  const pages = useMemo(() => (note ? buildDocumentPages(note) : []), [note]);
+  const pages = useMemo(
+    () => (note ? buildDocumentPages(note, allowFullAccess) : []),
+    [note, allowFullAccess]
+  );
 
   if (!note) {
     return null;
@@ -82,10 +90,13 @@ function InAppPdfReaderModalComponent({ note, onClose }: InAppPdfReaderModalProp
     Platform.OS === 'web' &&
     Boolean(note.fileUri) &&
     (note.fileType === 'application/pdf' || note.fileUri?.toLowerCase().endsWith('.pdf')) &&
-    (note.fileUri?.startsWith('blob:') || note.fileUri?.startsWith('https://'));
+    (note.fileUri?.startsWith('blob:') ||
+      note.fileUri?.startsWith('https://') ||
+      note.fileUri?.startsWith('data:application/pdf'));
 
   const isLocalImageAttachment =
-    Boolean(note.fileUri) && Boolean(note.fileType?.startsWith('image/'));
+    Boolean(note.fileUri) &&
+    (Boolean(note.fileType?.startsWith('image/')) || Boolean(note.fileUri?.startsWith('data:image/')));
 
   const handleClose = () => {
     setPageIndex(0);
@@ -111,7 +122,11 @@ function InAppPdfReaderModalComponent({ note, onClose }: InAppPdfReaderModalProp
               {note.fileName || `${note.courseCode}_${note.title}.pdf`}
             </Text>
             <Text style={styles.subTitle}>
-              {note.purchased ? 'Baca PDF di Aplikasi' : 'Pratinjau Halaman 1'}
+              {allowFullAccess
+                ? 'Tinjauan Dokumen Admin'
+                : note.purchased
+                  ? 'Baca PDF di Aplikasi'
+                  : 'Pratinjau Halaman 1'}
             </Text>
           </View>
           <View style={styles.zoomGroup}>

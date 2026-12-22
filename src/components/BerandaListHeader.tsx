@@ -11,7 +11,7 @@
  * =========================================================================
  */
 
-import React, { memo, useCallback, useMemo } from 'react';
+import React, { memo, useCallback } from 'react';
 import {
   Pressable,
   ScrollView,
@@ -30,37 +30,27 @@ export type BerandaDifficultyFilter =
 
 const DIFFICULTY_CHIPS: { value: BerandaDifficultyFilter; label: string }[] = [
   { value: 'semua', label: 'Semua Materi' },
-  { value: 'dasar', label: 'Dasar (Rp10.000 - Termurah)' },
+  { value: 'dasar', label: 'Dasar (Rp10.000)' },
   { value: 'menengah', label: 'Menengah (Rp15.000)' },
   { value: 'sulit', label: 'Sulit (Rp25.000)' },
   { value: 'eksklusif', label: 'Eksklusif (Rp35.000)' },
 ];
 
 interface BerandaListHeaderProps {
-  userBalance: number;
   searchQuery: string;
   difficultyFilter: BerandaDifficultyFilter;
   isDarkTheme: boolean;
-  onTopUpPress: () => void;
   onSearchChange: (text: string) => void;
   onSelectDifficulty: (filter: BerandaDifficultyFilter) => void;
 }
 
-function formatRupiah(amount: number): string {
-  return 'Rp' + amount.toLocaleString('id-ID');
-}
-
 function BerandaListHeaderComponent({
-  userBalance,
   searchQuery,
   difficultyFilter,
   isDarkTheme,
-  onTopUpPress,
   onSearchChange,
   onSelectDifficulty,
 }: BerandaListHeaderProps) {
-  const formattedBalance = useMemo(() => formatRupiah(userBalance), [userBalance]);
-
   const handleChipPress = useCallback(
     (filter: BerandaDifficultyFilter) => {
       onSelectDifficulty(filter);
@@ -70,18 +60,9 @@ function BerandaListHeaderComponent({
 
   return (
     <View style={styles.berandaListHeader}>
-      {/* Wallet / Saldo Card Mahasiswa SIMAK */}
+      {/* Banner SIMAK Ringkas */}
       <View style={styles.walletCard}>
-        <View style={styles.walletLeftCol}>
-          <Text style={styles.walletLabel}>Saldo SIMAK Pay Mahasiswa</Text>
-          <Text style={styles.walletBalance}>{formattedBalance}</Text>
-          <Text style={styles.walletSub}>
-            Digunakan untuk membeli & mengunduh materi kuliah
-          </Text>
-        </View>
-        <Pressable style={styles.topUpBtn} onPress={onTopUpPress}>
-          <Text style={styles.topUpBtnText}>+ Isi Saldo</Text>
-        </Pressable>
+        <Text style={styles.walletBalance}>SIMAK</Text>
       </View>
 
       {/* Kotak Pencarian */}
